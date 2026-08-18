@@ -17,7 +17,9 @@ namespace D3D12
 
 Instance::Instance() :
 	D3D::Instance{},
+#if HAVE_AGILITY_SDK
     d3d12CoreLibrary{},
+#endif
 	d3d12Library{},
     D3D12CreateDevice{},
     GetDebugInterface{}
