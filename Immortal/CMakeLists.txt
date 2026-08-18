@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Immortal is the reusable SDK. The scene editor and its frame-graph based
+# renderer live in the standalone ImmortalEditor project.
+
 set(CORE_FILES
     Immortal.h
     Core.h
@@ -89,8 +92,6 @@ set(SCENE_FILES
     GameObject.h
     ObserverCamera.cpp
     ObserverCamera.h
-    GameScene.cpp
-    GameScene.h
     Scene.cpp
     Scene.h
     SceneCamera.cpp
@@ -117,45 +118,21 @@ set(STRING_FILES
 set(RENDER_FILES
     Camera.cpp
     Camera.h
-    DataSet.h
-    FrameGraph.cpp
-    FrameGraph.h
     GObject.cpp
     GObject.h
-    FrameGraphDebugUi.h
     Graphics.cpp
     Graphics.h
     Material.h
     Mesh.cpp
     Mesh.h
+    # Meshlet data is part of the SDK mesh import/upload contract used by
+    # Montage. The editor-only meshlet render tasks are outside this target.
     MeshletGenerator.cpp
     MeshletGenerator.h
-    MeshletTask.cpp
-    MeshletTask.h
-    MeshletShadowTask.cpp
-    MeshletShadowTask.h
-    DeferredTask.cpp
-    DeferredTask.h
-    PostProcessTask.cpp
-    PostProcessTask.h
-    DepthToRgbTask.cpp
-    DepthToRgbTask.h
-    SelectionOutlineTask.cpp
-    SelectionOutlineTask.h
-    EditorGridTask.cpp
-    EditorGridTask.h
-    IBLTask.cpp
-    IBLTask.h
     OrthographicCamera.cpp
     OrthographicCamera.h
     Render2D.cpp
-    Render2D.h
-    RenderTask.cpp
-    RenderTask.h
-    SkyboxTask.cpp
-    SkyboxTask.h
-    AtmosphereTask.cpp
-    AtmosphereTask.h)
+    Render2D.h)
 list(TRANSFORM RENDER_FILES PREPEND "Render/")
 
 set(SYNC_FILES

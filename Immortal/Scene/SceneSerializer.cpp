@@ -3,11 +3,11 @@
 #include <cctype>
 
 #include "EditorCamera.h"
-#include "GameScene.h"
 #include "FileSystem/FileSystem.h"
 #include "Helper/json.h"
 #include "Scene/Component.h"
 #include "Scene/Object.h"
+#include "Scene/Scene.h"
 #include "Scene/VideoPlayerComponent.h"
 
 namespace Immortal
@@ -740,6 +740,17 @@ void SyncSceneCameraProjections(Scene *scene)
 	}
 }
 
+EditorCamera *GetEditorCameraForSerialization(Scene *scene)
+{
+	if (!scene || !scene->IsEditorScene())
+	{
+		return nullptr;
+	}
+
+	auto *extension = dynamic_cast<SceneSerializerExtension *>(scene);
+	return extension ? extension->GetEditorCameraForSerialization() : nullptr;
+}
+
 } // namespace
 
 SceneSerializer::SceneSerializer():
@@ -821,12 +832,7 @@ void SceneSerializer::Serialize(Scene *scene, const std::string &path)
 		objects.emplace_back(std::move(objectData));
 	}
 
-	EditorCamera *editorView = nullptr;
-	if (auto *gs = dynamic_cast<GameScene *>(scene))
-	{
-		editorView = gs->IsEditorScene() ? &gs->GetEditorCamera() : nullptr;
-	}
-	SerializeEditorView(data, editorView);
+	SerializeEditorView(data, GetEditorCameraForSerialization(scene));
 
 	stream.Write(data.dump());
 }
@@ -902,12 +908,7 @@ bool SceneSerializer::Deserialize(Scene *scene, const std::string &filepath)
 		}
 	}
 
-	EditorCamera *editorView = nullptr;
-	if (auto *gs = dynamic_cast<GameScene *>(scene))
-	{
-		editorView = gs->IsEditorScene() ? &gs->GetEditorCamera() : nullptr;
-	}
-	DeserializeEditorView(root, editorView);
+	DeserializeEditorView(root, GetEditorCameraForSerialization(scene));
 	SyncSceneCameraProjections(scene);
 
 	return true;

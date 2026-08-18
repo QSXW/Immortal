@@ -47,7 +47,6 @@
 
 #include "Scene/Object.h"
 #include "Scene/Scene.h"
-#include "Scene/GameScene.h"
 #include "Scene/Component.h"
 #include "Scene/GameObject.h"
 #include "Scene/ObserverCamera.h"
