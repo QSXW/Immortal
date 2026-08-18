@@ -560,6 +560,7 @@ void ComputePipeline::CreateWorkGraph(Shader *shader)
 
 D3D12_SET_PROGRAM_DESC ComputePipeline::GetSetProgramDesc() const
 {
+#if HAVE_AGILITY_SDK
 	D3D12_SET_PROGRAM_DESC setProgramDesc = {
 	    .Type = D3D12_PROGRAM_TYPE_WORK_GRAPH,
 	    .WorkGraph = {
@@ -573,6 +574,9 @@ D3D12_SET_PROGRAM_DESC ComputePipeline::GetSetProgramDesc() const
     };
 
     return setProgramDesc;
+#else
+    return {};
+#endif
 }
 
 }
