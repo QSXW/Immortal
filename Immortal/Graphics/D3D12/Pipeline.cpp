@@ -4,7 +4,7 @@
 #include "Texture.h"
 #include "RenderTarget.h"
 #include "Instance.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 
 #if HAVE_AGILITY_SDK
 #include <d3dx12/d3dx12_state_object.h>

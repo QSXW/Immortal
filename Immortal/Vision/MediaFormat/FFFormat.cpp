@@ -1,5 +1,5 @@
 #include "FFFormat.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "Vision/Video/FFCodec.h"
 #include "FileSystem/FileSystem.h"
 #include "Algorithm/LightVector.h"

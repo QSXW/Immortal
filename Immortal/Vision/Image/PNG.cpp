@@ -1,5 +1,5 @@
 #include "PNG.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "ICC.h"
 #include "Vision/Video/FFCodec.h"
 

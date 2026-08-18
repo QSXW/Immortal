@@ -352,6 +352,7 @@ endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE
     glfw ${VULKAN_DEPENDENCIES} $<$<PLATFORM_ID:Darwin>:spirv-cross-msl>
     PUBLIC
+    ImmortalConfig
     slapi
     glad
     Vulkan-Headers GPUOpen::VulkanMemoryAllocator

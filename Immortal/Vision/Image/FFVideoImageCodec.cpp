@@ -1,6 +1,6 @@
 #include "FFVideoImageCodec.h"
 
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "Vision/Common/SamplingFactor.h"
 #include "Vision/Video/FFCodec.h"
 #include "Shared/Log.h"

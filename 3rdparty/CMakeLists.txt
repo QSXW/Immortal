@@ -827,6 +827,15 @@ check_dependency(HAVE_PNG           "libpng"       )
 check_dependency(HAVE_AGILITY_SDK   "Agility SDK"  )
 message(STATUS "----------------------------------------------------------------------------------")
 
-configure_file(Config.h.in ${WORKSPACE}/Immortal/Config.h)
+set(IMMORTAL_CONFIG_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${IMMORTAL_CONFIG_INCLUDE_DIR}")
+configure_file(
+    Config.h.in
+    "${IMMORTAL_CONFIG_INCLUDE_DIR}/ImmortalConfig.h"
+    @ONLY)
+
+add_library(ImmortalConfig INTERFACE)
+target_include_directories(ImmortalConfig INTERFACE
+    "${IMMORTAL_CONFIG_INCLUDE_DIR}")
 
 set(IMMORTAL_3RDPARTY_RUNTIME ${IMMORTAL_3RDPARTY_RUNTIME} PARENT_SCOPE)

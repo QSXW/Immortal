@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "Vision/Codec.h"
 #include "Vision/MediaFormat.h"
 #include "FileSystem/Stream.h"

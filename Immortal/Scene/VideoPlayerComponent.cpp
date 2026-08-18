@@ -7,7 +7,7 @@
 #include "VideoPlayerComponent.h"
 #include "FfplayVideoState.h"
 #include "Audio/Device.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "Vision/MediaFormat/FFFormat.h"
 #include "Vision/Video/FFCodec.h"
 

@@ -260,6 +260,7 @@ endif()
 add_subdirectory(slapi)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
+    ImmortalConfig
     slapi
     external
     imgui

@@ -3,7 +3,7 @@
 #include "Graphics/Instance.h"
 #include "Graphics/Device.h"
 #include "Common.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 
 namespace Immortal
 {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Core.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 
 #include "Buffer.h"
 #include "Shader.h"

@@ -162,6 +162,7 @@ add_library(${PROJECT_NAME} STATIC ${VISION_FILES})
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
     PUBLIC
+        ImmortalConfig
         slapi
         ImmortalShared
         ImmortalGraphics

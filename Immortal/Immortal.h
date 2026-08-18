@@ -5,7 +5,7 @@
 #include "Audio/Device.h"
 
 #include "Core.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 
 #include "FileSystem/FileSystem.h"
 

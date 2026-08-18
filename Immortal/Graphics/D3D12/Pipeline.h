@@ -10,7 +10,7 @@
 #include "RootSignature.h"
 #include "DescriptorHeap.h"
 #include "Handle.h"
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include <queue>
 
 namespace Immortal
