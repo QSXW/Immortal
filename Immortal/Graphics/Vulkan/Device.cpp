@@ -500,9 +500,9 @@ VkResult Device::AllocateDescriptorSet(const VkDescriptorSetLayout *pDescriptorS
     return descriptorPool->Allocate(pDescriptorSetLayout, pDescriptorSets);
 }
 
-void Device::FreeDescriptorSet(VkDescriptorSet *pDescriptorSets, uint32_t size)
+void Device::FreeDescriptorSet(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSets, uint32_t size)
 {
-    descriptorPool->Free(pDescriptorSets, size);
+    descriptorPool->Free(layout, pDescriptorSets, size);
 }
 
 }

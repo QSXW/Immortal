@@ -32,44 +32,49 @@ void DescriptorPool::Destroy()
     }
     handles.clear();
 
-    while (!cache.empty())
-    {
-        cache.pop();
-    }
+    cache.clear();
 }
 
 VkResult DescriptorPool::Allocate(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSet, uint32_t count)
 {
-    VkResult result = VK_SUCCESS;
+    std::lock_guard lock{ mutex };
 
-    uint32_t free = MaxSetsPerPool - allocatedCount;
-    if (count <= free)
+    for (uint32_t i = 0; i < count; i++)
     {
-        allocatedCount += count;
-        return AllocateInternal(pDescriptorSetLayout, pDescriptorSet, count);
+        auto cacheIt = cache.find(pDescriptorSetLayout[i]);
+        if (cacheIt != cache.end() && !cacheIt->second.empty())
+        {
+            pDescriptorSet[i] = cacheIt->second.front();
+            cacheIt->second.pop();
+            continue;
+        }
+
+        if (allocatedCount == MaxSetsPerPool)
+        {
+            handles.push_back(Create());
+            allocatedCount = 0;
+        }
+
+        VkResult result = AllocateInternal(&pDescriptorSetLayout[i], &pDescriptorSet[i], 1);
+        if (result != VK_SUCCESS)
+        {
+            return result;
+        }
+        allocatedCount++;
     }
 
-    if (free > 0)
-    {
-        result = AllocateInternal(pDescriptorSetLayout, pDescriptorSet, free);
-    }
-    if (result != VK_SUCCESS)
-    {
-        return result;
-    }
-    handles.push_back(Create());
-    allocatedCount = count - free;
-
-    return AllocateInternal(pDescriptorSetLayout, pDescriptorSet, allocatedCount);
+    return VK_SUCCESS;
 }
 
-void DescriptorPool::Free(VkDescriptorSet *pDescriptorSet, uint32_t size)
+void DescriptorPool::Free(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSet, uint32_t size)
 {
-    if (!handles.empty())
+    std::lock_guard lock{ mutex };
+    auto &layoutCache = cache[layout];
+    for (uint32_t i = 0; i < size; i++)
     {
-        for (size_t i = 0; i < size; i++)
+        if (pDescriptorSet[i] != VK_NULL_HANDLE)
         {
-            cache.push(pDescriptorSet[i]);
+            layoutCache.push(pDescriptorSet[i]);
         }
     }
 }
@@ -99,17 +104,6 @@ VkDescriptorPool DescriptorPool::Create()
 
 VkResult DescriptorPool::AllocateInternal(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSet, uint32_t count)
 {
-    if (count < cache.size())
-    {
-        for (uint32_t i = 0; i < count; i++)
-        {
-            pDescriptorSet[i] = cache.front();
-            cache.pop();
-        }
-
-        return VK_SUCCESS;
-    }
-
     VkDescriptorSetAllocateInfo createInfo = {
         .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .pNext              = nullptr,

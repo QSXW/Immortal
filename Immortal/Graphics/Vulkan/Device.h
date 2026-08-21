@@ -1394,11 +1394,11 @@ public:
 
     VkResult AllocateDescriptorSet(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSets);
 
-    void FreeDescriptorSet(VkDescriptorSet *pDescriptorSets, uint32_t size = 1);
+    void FreeDescriptorSet(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSets, uint32_t size = 1);
 
-    void FreeDescriptorSet(VkDescriptorSet descriptorSet)
+    void FreeDescriptorSet(VkDescriptorSetLayout layout, VkDescriptorSet descriptorSet)
     {
-        FreeDescriptorSet(&descriptorSet, 1);
+        FreeDescriptorSet(layout, &descriptorSet, 1);
     }
 
     VkResult Wait()

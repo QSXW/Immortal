@@ -16,7 +16,12 @@ DescriptorSet::DescriptorSet(Device *device, Pipeline *pipeline) :
     device{ device },
     descriptorUpdateTemplate{ VK_NULL_HANDLE}
 {
-	VkDescriptorSetLayout descriptorSetLayout = pipeline->GetDescriptorSetLayout();
+    if (!device || !pipeline)
+    {
+        return;
+    }
+
+    descriptorSetLayout = pipeline->GetDescriptorSetLayout();
     Check(device->AllocateDescriptorSet(&descriptorSetLayout, &handle));
 
     descriptorTypes = pipeline->GetDescriptorTypes();
@@ -24,7 +29,11 @@ DescriptorSet::DescriptorSet(Device *device, Pipeline *pipeline) :
 
 DescriptorSet::~DescriptorSet()
 {
-
+    if (device && handle)
+    {
+        device->FreeDescriptorSet(descriptorSetLayout, handle);
+        handle = VK_NULL_HANDLE;
+    }
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)

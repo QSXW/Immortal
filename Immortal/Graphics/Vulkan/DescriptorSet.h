@@ -48,12 +48,18 @@ public:
     {
 		Handle::Swap(other);
         std::swap(device, other.device);
+        std::swap(descriptorSetLayout, other.descriptorSetLayout);
+        std::swap(descriptorTypes, other.descriptorTypes);
+        std::swap(writeDescriptorSets, other.writeDescriptorSets);
+        std::swap(descriptorUpdateTemplate, other.descriptorUpdateTemplate);
     }
 
 protected:
     Device *device{ nullptr };
 
-    const VkDescriptorType *descriptorTypes;
+    VkDescriptorSetLayout descriptorSetLayout{ VK_NULL_HANDLE };
+
+    const VkDescriptorType *descriptorTypes{ nullptr };
 
     LightArray<VkWriteDescriptorSet> writeDescriptorSets;
 
