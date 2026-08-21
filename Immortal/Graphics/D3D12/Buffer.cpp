@@ -24,9 +24,13 @@ Buffer::Buffer(Device *device, Type type, size_t size, MemoryType memoryType, ui
 
 Buffer::~Buffer()
 {
-    if (GetType() & Type::ConstantBuffer)
+    if (descriptorHeap)
     {
-		device->FreeDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, descriptorHeap, descriptor);
+		device->FreeDescriptor(
+			D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+			descriptorHeap,
+			descriptor,
+			ResourceDescriptorCount);
     }
 }
 
@@ -115,7 +119,7 @@ void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
 
     if (type & (Type::ConstantBuffer | Type::Storage))
     {
-		descriptor = device->AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, &descriptorHeap, D3D12_DESCRIPTOR_RANGE_TYPE_CBV + 1);
+		descriptor = device->AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, &descriptorHeap, ResourceDescriptorCount);
 
         if (isConstantBuffer)
         {

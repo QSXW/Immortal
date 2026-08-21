@@ -15,6 +15,8 @@ class Device;
 class DescriptorHeap;
 class Buffer : public SuperBuffer, public Resource, public NonDispatchableHandle
 {
+    static constexpr uint32_t ResourceDescriptorCount = D3D12_DESCRIPTOR_RANGE_TYPE_CBV + 1;
+
 public:
     using Super = SuperBuffer;
 
