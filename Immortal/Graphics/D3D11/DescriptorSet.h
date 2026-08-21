@@ -51,6 +51,11 @@ public:
 		return unorderedAccessViewTable;
 	}
 
+	Pipeline *GetPipeline() const
+	{
+		return pipeline;
+	}
+
 protected:
 	std::unordered_map<uint32_t, ID3D11ShaderResourceView *> shaderResourceViewTable;
 

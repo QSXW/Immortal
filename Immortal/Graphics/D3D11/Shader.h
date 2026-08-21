@@ -13,6 +13,13 @@ namespace D3D11
 {
 
 class Device;
+struct ResourceBinding
+{
+	D3D_SHADER_INPUT_TYPE type{ D3D_SIT_TEXTURE };
+
+	ShaderStage stages{};
+};
+
 class IMMORTAL_API Shader : public SuperShader, public NonDispatchableHandle
 {
 public:
@@ -46,9 +53,19 @@ public:
 		return stage;
 	}
 
-	const std::unordered_map<uint32_t, D3D_SHADER_INPUT_TYPE> &GetResourceTypes() const
+	const std::unordered_map<uint32_t, ResourceBinding> &GetResourceBindings() const
 	{
-		return resourceTypes;
+		return resourceBindings;
+	}
+
+	const std::unordered_map<uint32_t, ShaderStage> &GetConstantBufferStages() const
+	{
+		return constantBufferStages;
+	}
+
+	const std::unordered_map<uint32_t, ShaderStage> &GetSamplerStages() const
+	{
+		return samplerStages;
 	}
 
 	template <class T>
@@ -66,7 +83,9 @@ public:
 		std::swap(byteCodes,    other.byteCodes   );
 		std::swap(stage,        other.stage       );
 		std::swap(pushConstant, other.pushConstant);
-		std::swap(resourceTypes, other.resourceTypes);
+		std::swap(resourceBindings, other.resourceBindings);
+		std::swap(constantBufferStages, other.constantBufferStages);
+		std::swap(samplerStages, other.samplerStages);
 	}
 
 protected:
@@ -81,7 +100,11 @@ protected:
 
 	D3D_PUSH_CONSTANT_DESC pushConstant;
 
-	std::unordered_map<uint32_t, D3D_SHADER_INPUT_TYPE> resourceTypes;
+	std::unordered_map<uint32_t, ResourceBinding> resourceBindings;
+
+	std::unordered_map<uint32_t, ShaderStage> constantBufferStages;
+
+	std::unordered_map<uint32_t, ShaderStage> samplerStages;
 };
 
 }

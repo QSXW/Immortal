@@ -11,6 +11,11 @@ namespace Immortal
 namespace D3D11
 {
 
+static bool HasStage(ShaderStage stages, ShaderStage stage)
+{
+	return uint32_t(stages & stage) != 0;
+}
+
 CommandBuffer::CommandBuffer(Device *device) :
     NonDispatchableHandle{ device },
     handle{ device->GetContext<ID3D11DeviceContext4>() },
@@ -72,33 +77,80 @@ void CommandBuffer::SetDescriptorSet(SuperDescriptorSet *_descriptorSet)
 {
 	DescriptorSet *descriptorSet = InterpretAs<DescriptorSet>(_descriptorSet);
 	Submit([=, this] {
+		Pipeline *descriptorPipeline = descriptorSet->GetPipeline();
 		auto &bufferDescriptorTable = descriptorSet->GetBufferDescriptorTable();
 		for (auto &[slot, buffer] : bufferDescriptorTable)
 		{
-			handle->VSSetConstantBuffers(slot, 1, &buffer);
-			handle->PSSetConstantBuffers(slot, 1, &buffer);
+			const ShaderStage stages = descriptorPipeline->GetConstantBufferStages(slot);
+			if (HasStage(stages, ShaderStage::Vertex))
+			{
+				handle->VSSetConstantBuffers(slot, 1, &buffer);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->PSSetConstantBuffers(slot, 1, &buffer);
+			}
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetConstantBuffers(slot, 1, &buffer);
+			}
 		}
 
 		auto &shaderResourceViewTable = descriptorSet->GetShaderResourceViewTable();
 		for (auto &[slot, shaderResourceView] : shaderResourceViewTable)
 		{
-			handle->VSSetShaderResources(slot, 1, &shaderResourceView);
-			handle->PSSetShaderResources(slot, 1, &shaderResourceView);
-			handle->CSSetShaderResources(slot, 1, &shaderResourceView);
+			const ShaderStage stages = descriptorPipeline->GetResourceStages(slot);
+			if (HasStage(stages, ShaderStage::Vertex))
+			{
+				handle->VSSetShaderResources(slot, 1, &shaderResourceView);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->PSSetShaderResources(slot, 1, &shaderResourceView);
+			}
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetShaderResources(slot, 1, &shaderResourceView);
+			}
 		}
 
 		auto &unorderedAccessViewTable = descriptorSet->GetUnorderedAccessViewTable();
 		for (auto &[slot, unorderedAccessView] : unorderedAccessViewTable)
 		{
-			handle->CSSetUnorderedAccessViews(slot, 1, &unorderedAccessView, nullptr);
+			const ShaderStage stages = descriptorPipeline->GetResourceStages(slot);
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetUnorderedAccessViews(slot, 1, &unorderedAccessView, nullptr);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->OMSetRenderTargetsAndUnorderedAccessViews(
+					D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL,
+					nullptr,
+					nullptr,
+					slot,
+					1,
+					&unorderedAccessView,
+					nullptr);
+			}
 		}
 
 		auto &samplerDescriptorTable = descriptorSet->GetSamplerDescriptorTable();
 		for (auto &[slot, samplerState] : samplerDescriptorTable)
 		{
-			handle->VSSetSamplers(slot, 1, &samplerState);
-			handle->PSSetSamplers(slot, 1, &samplerState);
-			handle->CSSetSamplers(slot, 1, &samplerState);
+			const ShaderStage stages = descriptorPipeline->GetSamplerStages(slot);
+			if (HasStage(stages, ShaderStage::Vertex))
+			{
+				handle->VSSetSamplers(slot, 1, &samplerState);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->PSSetSamplers(slot, 1, &samplerState);
+			}
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetSamplers(slot, 1, &samplerState);
+			}
 		}
 	});
 }
