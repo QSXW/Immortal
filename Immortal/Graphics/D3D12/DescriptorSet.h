@@ -67,6 +67,10 @@ public:
 	}
 
 protected:
+	bool ResolveDescriptor(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE *rangeType, uint32_t *descriptorIndex) const;
+
+	bool ResolveDescriptor(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE rangeType, uint32_t *descriptorIndex) const;
+
 	void TrackTextureBinding(uint32_t slot, Texture *texture, D3D12_DESCRIPTOR_RANGE_TYPE rangeType);
 
 	void ClearTextureBinding(uint32_t slot);
@@ -78,11 +82,7 @@ protected:
 
     ShaderVisibleDescriptor descriptors[MaxDescrpitorHeapType];
 
-	const uint32_t *indexMap[D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER + 1];
-
 	uint32_t descriptorCount[MaxDescrpitorHeapType];
-
-	const D3D12_DESCRIPTOR_RANGE_TYPE *rangeTypes;
 
 	std::vector<TextureBinding> textureBindings;
 };

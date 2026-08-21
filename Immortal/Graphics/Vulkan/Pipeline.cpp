@@ -59,7 +59,7 @@ void Pipeline::ConstructPipelineLayout(const std::vector<VkDescriptorSetLayoutBi
 	{
 		maxBindingExclusive = (std::max)(maxBindingExclusive, b.binding + 1u);
 	}
-	bindDescriptorTypes.assign(maxBindingExclusive, VkDescriptorType{});
+	bindDescriptorTypes.assign(maxBindingExclusive, VK_DESCRIPTOR_TYPE_MAX_ENUM);
 	for (size_t i = 0; i < descriptorSetLayoutBindings.size(); i++)
 	{
 		auto &descriptorSetLayout = descriptorSetLayoutBindings[i];

@@ -69,9 +69,9 @@ public:
 		bindPoint = value;
     }
 
-    const VkDescriptorType *GetDescriptorTypes() const
+    const std::vector<VkDescriptorType> &GetDescriptorTypes() const
     {
-		return bindDescriptorTypes.data();
+		return bindDescriptorTypes;
     }
 
     void Swap(Pipeline &other)

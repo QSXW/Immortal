@@ -11,6 +11,8 @@
 #include "Graphics/TextureView.h"
 #include "Graphics/Sampler.h"
 
+#include <vector>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -46,7 +48,7 @@ public:
 
     void Swap(DescriptorSet &other)
     {
-		Handle::Swap(other);
+        Handle::Swap(other);
         std::swap(device, other.device);
         std::swap(descriptorSetLayout, other.descriptorSetLayout);
         std::swap(descriptorTypes, other.descriptorTypes);
@@ -55,11 +57,13 @@ public:
     }
 
 protected:
+	bool GetDescriptorType(uint32_t slot, VkDescriptorType *type) const;
+
     Device *device{ nullptr };
 
     VkDescriptorSetLayout descriptorSetLayout{ VK_NULL_HANDLE };
 
-    const VkDescriptorType *descriptorTypes{ nullptr };
+	std::vector<VkDescriptorType> descriptorTypes;
 
     LightArray<VkWriteDescriptorSet> writeDescriptorSets;
 

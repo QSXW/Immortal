@@ -172,6 +172,9 @@ public:
 		D3D12_DESCRIPTOR_HEAP_TYPE HeapType;
     };
 
+	static constexpr uint32_t InvalidDescriptorIndex = UINT32_MAX;
+	static constexpr D3D12_DESCRIPTOR_RANGE_TYPE InvalidDescriptorRangeType = (D3D12_DESCRIPTOR_RANGE_TYPE)-1;
+
     using Primitive = ID3D12PipelineState;
     D3D12_OPERATOR_HANDLE()
 
@@ -221,6 +224,34 @@ public:
     {
 		return descriptorRangeType.data();
     }
+
+	bool GetDescriptorIndex(D3D12_DESCRIPTOR_RANGE_TYPE type, uint32_t slot, uint32_t *index) const
+	{
+		if (uint32_t(type) > D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
+		{
+			return false;
+		}
+
+		const auto &indexMap = descriptorIndexMap[type];
+		if (slot >= indexMap.size() || indexMap[slot] == InvalidDescriptorIndex)
+		{
+			return false;
+		}
+
+		*index = indexMap[slot];
+		return true;
+	}
+
+	bool GetDescriptorBinding(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE *type, uint32_t *index) const
+	{
+		if (slot >= descriptorRangeType.size() || descriptorRangeType[slot] == InvalidDescriptorRangeType)
+		{
+			return false;
+		}
+
+		*type = descriptorRangeType[slot];
+		return GetDescriptorIndex(*type, slot, index);
+	}
 
     uint32_t GetPushConstantRootParameterIndex(D3D12_SHADER_VISIBILITY visibility)
     {

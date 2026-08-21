@@ -24,23 +24,12 @@ DescriptorSet::DescriptorSet(Device *device, Pipeline *pipeline) :
     descriptorHeaps{},
     descriptors{},
     descriptorCount{},
-    indexMap{},
 	pipeline{ pipeline },
 	textureBindings{}
 {
 	for (uint32_t i = 0; i < SL_ARRAY_LENGTH(descriptorHeaps); i++)
 	{
 		D3D12_DESCRIPTOR_HEAP_TYPE type = (D3D12_DESCRIPTOR_HEAP_TYPE)i;
-		if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
-		{
-			indexMap[D3D12_DESCRIPTOR_RANGE_TYPE_CBV] = pipeline->GetDescriptorIndexMap(D3D12_DESCRIPTOR_RANGE_TYPE_CBV);
-			indexMap[D3D12_DESCRIPTOR_RANGE_TYPE_SRV] = pipeline->GetDescriptorIndexMap(D3D12_DESCRIPTOR_RANGE_TYPE_SRV);
-			indexMap[D3D12_DESCRIPTOR_RANGE_TYPE_UAV] = pipeline->GetDescriptorIndexMap(D3D12_DESCRIPTOR_RANGE_TYPE_UAV);
-		}
-		else
-		{
-			indexMap[D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER] = pipeline->GetDescriptorIndexMap(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER);
-		}
 		descriptorCount[i] = pipeline->GetDescriptorCount(type);
 		if (descriptorCount[i] > 0)
 		{
@@ -51,7 +40,6 @@ DescriptorSet::DescriptorSet(Device *device, Pipeline *pipeline) :
 			    descriptorCount[i]);
 		}
 	}
-	rangeTypes = pipeline->GetDescriptorRangeType();
 }
 
 DescriptorSet::DescriptorSet(Device *device, uint32_t descriptorCount, D3D12_DESCRIPTOR_HEAP_TYPE type) :
@@ -59,9 +47,7 @@ DescriptorSet::DescriptorSet(Device *device, uint32_t descriptorCount, D3D12_DES
     descriptorHeaps{},
     descriptors{},
     descriptorCount{descriptorCount},
-	indexMap{},
 	pipeline{},
-	rangeTypes{},
 	textureBindings{}
 {
 	if (descriptorCount > 0)
@@ -85,22 +71,76 @@ DescriptorSet::~DescriptorSet()
 	}
 }
 
+bool DescriptorSet::ResolveDescriptor(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE *rangeType, uint32_t *descriptorIndex) const
+{
+	if (!pipeline || !pipeline->GetDescriptorBinding(slot, rangeType, descriptorIndex))
+	{
+		LOG::ERR("D3D12 descriptor slot {} is not declared by the pipeline", slot);
+		return false;
+	}
+
+	return true;
+}
+
+bool DescriptorSet::ResolveDescriptor(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE rangeType, uint32_t *descriptorIndex) const
+{
+	if (!pipeline)
+	{
+		LOG::ERR("D3D12 descriptor slot {} has no pipeline metadata", slot);
+		return false;
+	}
+
+	if (rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
+	{
+		if (pipeline->GetDescriptorIndex(rangeType, slot, descriptorIndex))
+		{
+			return true;
+		}
+	}
+	else
+	{
+		D3D12_DESCRIPTOR_RANGE_TYPE reflectedRangeType;
+		if (pipeline->GetDescriptorBinding(slot, &reflectedRangeType, descriptorIndex) && reflectedRangeType == rangeType)
+		{
+			return true;
+		}
+	}
+
+	LOG::ERR("D3D12 descriptor slot {} does not match range type {}", slot, uint32_t(rangeType));
+	return false;
+}
+
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *buffer)
 {
 	ClearTextureBinding(slot);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-	auto &rangeType = rangeTypes[slot];
+	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, &rangeType, &descriptorIndex))
+	{
+		return;
+	}
 	auto descriptor = InterpretAs<Buffer>(buffer)->GetDescriptor();
-	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], D3D12_CPU_DESCRIPTOR_HANDLE(descriptor[rangeType]), type);
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, D3D12_CPU_DESCRIPTOR_HANDLE(descriptor[rangeType]), type);
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *view)
 {
 	ClearTextureBinding(slot);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-	auto &rangeType = rangeTypes[slot];
+	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, &rangeType, &descriptorIndex))
+	{
+		return;
+	}
+	if (rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV)
+	{
+		LOG::ERR("D3D12 descriptor slot {} does not accept a buffer view", slot);
+		return;
+	}
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = InterpretAs<BufferView>(view)->GetDescriptor(rangeType);
-	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], descriptorHandle, type);
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, descriptorHandle, type);
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
@@ -108,9 +148,15 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 	Texture *texture = InterpretAs<Texture>(_texture);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 
-	auto &rangeType = rangeTypes[slot];
+	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, &rangeType, &descriptorIndex) || rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV)
+	{
+		LOG::ERR("D3D12 descriptor slot {} does not accept a texture", slot);
+		return;
+	}
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? texture->GetUAVDescriptor(0) : texture->GetDescriptor();
-	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], descriptorHandle, type);
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, descriptorHandle, type);
 	TrackTextureBinding(slot, texture, rangeType);
 }
 
@@ -119,8 +165,14 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 	TextureView *view = InterpretAs<TextureView>(_view);
 	Texture *texture = InterpretAs<Texture>(view->GetTexture());
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-	auto &rangeType = rangeTypes[slot];
-	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], view->GetDescriptor(rangeType), type);
+	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, &rangeType, &descriptorIndex) || rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV)
+	{
+		LOG::ERR("D3D12 descriptor slot {} does not accept a texture view", slot);
+		return;
+	}
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, view->GetDescriptor(rangeType), type);
 	TrackTextureBinding(slot, texture, rangeType);
 }
 
@@ -128,16 +180,16 @@ void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mi
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-	auto &rangeType = rangeTypes[slot];
-	if (rangeType != D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, D3D12_DESCRIPTOR_RANGE_TYPE_UAV, &descriptorIndex))
 	{
 		return;
 	}
 	const uint32_t maxMip = texture->GetMipLevels() > 0u ? (uint32_t)texture->GetMipLevels() - 1u : 0u;
 	const uint32_t mip = mipSlice > maxMip ? maxMip : mipSlice;
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = texture->GetUAVDescriptor(mip);
-	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], descriptorHandle, type);
-	TrackTextureBinding(slot, texture, rangeType);
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, descriptorHandle, type);
+	TrackTextureBinding(slot, texture, D3D12_DESCRIPTOR_RANGE_TYPE_UAV);
 }
 
 void DescriptorSet::TrackTextureBinding(uint32_t slot, Texture *texture, D3D12_DESCRIPTOR_RANGE_TYPE rangeType)
@@ -170,13 +222,23 @@ void DescriptorSet::ClearTextureBinding(uint32_t slot)
 void DescriptorSet::Set(uint32_t slot, SuperSampler *sampler)
 {
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-	SetDescriptorSlot(this, descriptors[type], indexMap[D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER][slot], D3D12_CPU_DESCRIPTOR_HANDLE(InterpretAs<Sampler>(sampler)->GetDescriptor()), type);
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, &descriptorIndex))
+	{
+		return;
+	}
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, D3D12_CPU_DESCRIPTOR_HANDLE(InterpretAs<Sampler>(sampler)->GetDescriptor()), type);
 }
 
 void DescriptorSet::Set(uint32_t slot, D3D12_CPU_DESCRIPTOR_HANDLE descriptor, D3D12_DESCRIPTOR_HEAP_TYPE type, D3D12_DESCRIPTOR_RANGE_TYPE rangeType)
 {
 	ClearTextureBinding(slot);
-	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], descriptor, type);
+	uint32_t descriptorIndex;
+	if (!ResolveDescriptor(slot, rangeType, &descriptorIndex))
+	{
+		return;
+	}
+	SetDescriptorSlot(this, descriptors[type], descriptorIndex, descriptor, type);
 }
 
 }

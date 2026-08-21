@@ -924,27 +924,15 @@ void CommandBuffer::SetImageLayout(SuperTexture *_texture, ImageLayout layout, P
 
 void CommandBuffer::SetShaderResource(uint32_t slot, GpuVirtualAddress address)
 {
-	const D3D12_DESCRIPTOR_RANGE_TYPE *rangeTypes = pipeline->GetDescriptorRangeType();
-	auto &descriptorTables = pipeline->GetDescriptorTables();
-	uint32_t index = descriptorTables[slot].RootParameterIndex;
-
-	switch (rangeTypes[slot])
+	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
+	uint32_t descriptorIndex;
+	if (!pipeline->GetDescriptorBinding(slot, &rangeType, &descriptorIndex))
 	{
-		case D3D12_DESCRIPTOR_RANGE_TYPE_CBV:
-			commandList.Handle()->SetGraphicsRootConstantBufferView(index, address);
-			break;
-
-		case D3D12_DESCRIPTOR_RANGE_TYPE_SRV:
-			commandList.Handle()->SetGraphicsRootShaderResourceView(index, address);
-			break;
-
-		case D3D12_DESCRIPTOR_RANGE_TYPE_UAV:
-			commandList.Handle()->SetGraphicsRootUnorderedAccessView(index, address);
-			break;
-
-		default:
-			break;
+		LOG::ERR("D3D12 shader-resource slot {} is not declared by the pipeline", slot);
+		return;
 	}
+
+	LOG::ERR("D3D12 slot {} is descriptor-table backed; bind GPU address {} through a DescriptorSet", slot, address);
 }
 
 void CommandBuffer::ResolveImage(SuperTexture *_dst, SuperTexture *_src)

@@ -36,8 +36,48 @@ DescriptorSet::~DescriptorSet()
     }
 }
 
+bool DescriptorSet::GetDescriptorType(uint32_t slot, VkDescriptorType *type) const
+{
+	if (slot >= descriptorTypes.size() || descriptorTypes[slot] == VK_DESCRIPTOR_TYPE_MAX_ENUM)
+	{
+		LOG::ERR("Vulkan descriptor slot {} is not declared by the pipeline", slot);
+		return false;
+	}
+
+	*type = descriptorTypes[slot];
+	return true;
+}
+
+static bool IsBufferDescriptor(VkDescriptorType type)
+{
+	return type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+	       type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+}
+
+static bool IsTexelBufferDescriptor(VkDescriptorType type)
+{
+	return type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+}
+
+static bool IsTextureDescriptor(VkDescriptorType type)
+{
+	return type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+	       type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+}
+
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 {
+	VkDescriptorType descriptorType;
+	if (!GetDescriptorType(slot, &descriptorType) || !IsBufferDescriptor(descriptorType))
+	{
+		LOG::ERR("Vulkan descriptor slot {} does not accept a buffer", slot);
+		return;
+	}
+
 	Buffer *buffer = InterpretAs<Buffer>(_buffer);
     VkDescriptorBufferInfo descriptorBufferInfo = {
         .buffer = *buffer,
@@ -52,7 +92,7 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
         .dstBinding       = slot,
         .dstArrayElement  = 0,
         .descriptorCount  = 1,
-        .descriptorType   = descriptorTypes[slot],
+        .descriptorType   = descriptorType,
         .pImageInfo       = nullptr,
         .pBufferInfo      = &descriptorBufferInfo,
         .pTexelBufferView = nullptr,
@@ -63,8 +103,15 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 {
+	VkDescriptorType descriptorType;
+	if (!GetDescriptorType(slot, &descriptorType) ||
+	    (!IsBufferDescriptor(descriptorType) && !IsTexelBufferDescriptor(descriptorType)))
+	{
+		LOG::ERR("Vulkan descriptor slot {} does not accept a buffer view", slot);
+		return;
+	}
+
 	BufferView *view = InterpretAs<BufferView>(_view);
-	const VkDescriptorType descriptorType = descriptorTypes[slot];
 	VkBufferView texelBufferView = view->GetTexelBufferView();
 	const VkDescriptorBufferInfo &bufferInfo = view->GetDescriptorInfo();
 	const bool texel = descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
@@ -88,6 +135,13 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 
 void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 {
+	VkDescriptorType descriptorType;
+	if (!GetDescriptorType(slot, &descriptorType) || !IsTextureDescriptor(descriptorType))
+	{
+		LOG::ERR("Vulkan descriptor slot {} does not accept a texture", slot);
+		return;
+	}
+
 	Texture *texture = InterpretAs<Texture>(_texture);
     VkDescriptorImageInfo descriptorImageInfo = {
         .sampler     = VK_NULL_HANDLE,
@@ -102,7 +156,7 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
         .dstBinding       = slot,
         .dstArrayElement  = 0,
         .descriptorCount  = 1,
-        .descriptorType   = descriptorTypes[slot],
+        .descriptorType   = descriptorType,
         .pImageInfo       = &descriptorImageInfo,
         .pBufferInfo      = nullptr,
         .pTexelBufferView = nullptr,
@@ -113,8 +167,14 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 
 void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 {
+	VkDescriptorType descriptorType;
+	if (!GetDescriptorType(slot, &descriptorType) || !IsTextureDescriptor(descriptorType))
+	{
+		LOG::ERR("Vulkan descriptor slot {} does not accept a texture view", slot);
+		return;
+	}
+
 	TextureView *view = InterpretAs<TextureView>(_view);
-	const VkDescriptorType descriptorType = descriptorTypes[slot];
 	VkDescriptorImageInfo descriptorImageInfo = view->GetDescriptorInfo(descriptorType);
 
 	VkWriteDescriptorSet writeDescriptorSet{
@@ -135,9 +195,16 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 
 void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mipSlice)
 {
-	Texture *texture = InterpretAs<Texture>(_texture);
-	if (descriptorTypes[slot] != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+	VkDescriptorType descriptorType;
+	if (!GetDescriptorType(slot, &descriptorType))
 	{
+		return;
+	}
+
+	Texture *texture = InterpretAs<Texture>(_texture);
+	if (descriptorType != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+	{
+		LOG::ERR("Vulkan descriptor slot {} is not a storage image", slot);
 		return;
 	}
 	const uint32_t maxMip = texture->GetMipLevels() > 0u ? (uint32_t)texture->GetMipLevels() - 1u : 0u;
@@ -151,7 +218,7 @@ void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mi
 		.dstBinding = slot,
 		.dstArrayElement = 0,
 		.descriptorCount = 1,
-		.descriptorType = descriptorTypes[slot],
+		.descriptorType = descriptorType,
 		.pImageInfo = &imageInfo,
 		.pBufferInfo = nullptr,
 		.pTexelBufferView = nullptr,
@@ -162,6 +229,13 @@ void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mi
 
 void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
 {
+	VkDescriptorType descriptorType;
+	if (!GetDescriptorType(slot, &descriptorType) || descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER)
+	{
+		LOG::ERR("Vulkan descriptor slot {} does not accept a sampler", slot);
+		return;
+	}
+
 	Sampler *sampler = InterpretAs<Sampler>(_sampler);
     VkDescriptorImageInfo descriptorImageInfo = {
         .sampler     = *sampler,
@@ -176,7 +250,7 @@ void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
         .dstBinding       = slot,
         .dstArrayElement  = 0,
         .descriptorCount  = 1,
-        .descriptorType   = VK_DESCRIPTOR_TYPE_SAMPLER,
+        .descriptorType   = descriptorType,
         .pImageInfo       = &descriptorImageInfo,
         .pBufferInfo      = nullptr,
         .pTexelBufferView = nullptr,

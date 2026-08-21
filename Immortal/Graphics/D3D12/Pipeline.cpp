@@ -55,14 +55,17 @@ Pipeline::~Pipeline()
 static inline void MapIndex(std::vector<uint32_t> &indexMap, uint32_t baseRegister, uint32_t numRegister, uint32_t &descriptorCount)
 {
 	uint32_t totalRegister = baseRegister + numRegister;
-	if (totalRegister >= indexMap.size())
+	if (totalRegister > indexMap.size())
     {
-		indexMap.resize(totalRegister);
+		indexMap.resize(totalRegister, Pipeline::InvalidDescriptorIndex);
     }
 
     for (size_t i = baseRegister; i < totalRegister; i++)
     {
-		indexMap[i] = descriptorCount++;
+		if (indexMap[i] == Pipeline::InvalidDescriptorIndex)
+		{
+			indexMap[i] = descriptorCount++;
+		}
     }
 }
 
@@ -72,6 +75,7 @@ void Pipeline::ConstructRootParameter(Shader *shader, std::vector<RootParameter>
     auto &descriptorRanges = shader->GetDescriptorRanges();
 
 	ranges.reserve(descriptorRanges.size() * 2);
+	samplerRanges.reserve(descriptorRanges.size());
 
     descriptorTables.reserve(descriptorTables.size() + descriptorRanges.size() + 1);
 	rootParameters.reserve(rootParameters.size() + descriptorRanges.size() + 1);
@@ -103,40 +107,42 @@ void Pipeline::ConstructRootParameter(Shader *shader, std::vector<RootParameter>
 			heapType = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;	
         }
 
+		auto &targetRanges = range.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER ? samplerRanges : ranges;
 		size_t j;
-		for (j = 0; j < ranges.size(); j++)
+		for (j = 0; j < targetRanges.size(); j++)
 		{
-			if (range.RegisterSpace      == ranges[j].RegisterSpace &&
-				range.BaseShaderRegister == ranges[j].BaseShaderRegister &&
-				range.NumDescriptors     == ranges[j].NumDescriptors)
+			if (range.RangeType          == targetRanges[j].RangeType &&
+				range.RegisterSpace      == targetRanges[j].RegisterSpace &&
+				range.BaseShaderRegister == targetRanges[j].BaseShaderRegister &&
+				range.NumDescriptors     == targetRanges[j].NumDescriptors)
 			{
 				break;
 			}
 		}
 
-		if (j == ranges.size())
+		if (j == targetRanges.size())
 		{
 			MapIndex(descriptorIndexMap[range.RangeType], range.BaseShaderRegister, range.NumDescriptors, descriptorCount[heapType]);
 
-            if (range.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
+			if (range.RangeType != D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
             {
-				samplerRanges.emplace_back(range);
-            }
-            else
-            {
-
                 size_t registerSize = range.BaseShaderRegister + range.NumDescriptors;
-				if (registerSize >= descriptorRangeType.size())
+				if (registerSize > descriptorRangeType.size())
                 {
-					descriptorRangeType.resize(registerSize);
+					descriptorRangeType.resize(registerSize, InvalidDescriptorRangeType);
                 }
 				for (size_t k = range.BaseShaderRegister; k < registerSize; k++)
                 {
+					if (descriptorRangeType[k] != InvalidDescriptorRangeType && descriptorRangeType[k] != range.RangeType)
+					{
+						LOG::ERR("D3D12 pipeline slot {} aliases incompatible descriptor ranges", k);
+						continue;
+					}
 					descriptorRangeType[k] = range.RangeType;
                 }
-
-				ranges.emplace_back(range);
             }
+
+			targetRanges.emplace_back(range);
 		}
     }
 }
