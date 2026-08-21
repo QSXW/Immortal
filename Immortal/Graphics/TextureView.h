@@ -14,7 +14,7 @@ public:
 
     Texture *GetTexture() const
     {
-        return texture;
+        return texture.Get();
     }
 
     uint32_t GetBaseMipLevel() const
@@ -66,7 +66,7 @@ private:
     }
 
 protected:
-    Texture *texture;
+    Ref<Texture> texture;
 
     uint32_t baseMipLevel;
 

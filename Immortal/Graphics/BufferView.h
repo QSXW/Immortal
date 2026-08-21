@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core.h"
+#include "Buffer.h"
 #include "Format.h"
 #include "Shared/IObject.h"
 #include "Types.h"
@@ -8,7 +9,6 @@
 namespace Immortal
 {
 
-class Buffer;
 class IMMORTAL_API BufferView : public IObject
 {
 public:
@@ -24,7 +24,7 @@ public:
 
     Buffer *GetBuffer() const
     {
-        return buffer;
+        return buffer.Get();
     }
 
     const Format &GetFormat() const
@@ -47,7 +47,7 @@ protected:
     }
 
 protected:
-    Buffer *buffer;
+    Ref<Buffer> buffer;
 
     Format format;
 
