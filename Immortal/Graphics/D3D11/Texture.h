@@ -24,7 +24,15 @@ public:
 public:
 	Texture(Device *device = nullptr);
 
-	Texture(Device *device, Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type);
+	Texture(
+		Device *device,
+		Format format,
+		uint32_t width,
+		uint32_t height,
+		uint16_t mipLevels,
+		uint16_t arrayLayers,
+		TextureType type,
+		uint32_t sampleCount = 1);
 
     Texture(Device *device, ComPtr<ID3D11Texture2D> pTexture);
 
@@ -65,6 +73,7 @@ public:
 
     void Swap(Texture &other)
     {
+		Super::Swap(other);
 		NonDispatchableHandle::Swap(other);
 		std::swap(handle,     other.handle    );
 		std::swap(descriptor, other.descriptor);

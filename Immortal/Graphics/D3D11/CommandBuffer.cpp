@@ -213,7 +213,11 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const Cl
 			handle->ClearDepthStencilView(depthStencilView, D3D11_CLEAR_DEPTH, clearValue.depthStencil.depth, clearValue.depthStencil.stencil);
 		}
 
-		ID3D11Texture2D *texture = colorAttachments[0];
+		ID3D11Texture2D *texture = !colorAttachments.empty() ? colorAttachments[0].Handle() : depthAttachment.Handle();
+		if (!texture)
+		{
+			return;
+		}
 		D3D11_TEXTURE2D_DESC desc{};
 		texture->GetDesc(&desc);
 

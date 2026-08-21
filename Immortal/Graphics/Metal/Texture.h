@@ -22,7 +22,15 @@ public:
 
     Texture(MTL::Texture *texture);
 
-    Texture(Device *device, Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type);
+    Texture(
+        Device *device,
+        Format format,
+        uint32_t width,
+        uint32_t height,
+        uint16_t mipLevels,
+        uint16_t arrayLayers,
+        TextureType type,
+        uint32_t sampleCount = 1);
 
     virtual ~Texture() override;
 

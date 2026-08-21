@@ -42,6 +42,8 @@ public:
 
     virtual SuperGraphicsPipeline *CreateGraphicsPipeline() override;
 
+    virtual SuperComputePipeline *CreateComputePipeline(SuperShader *shader) override;
+
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size) override;
 
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1) override;

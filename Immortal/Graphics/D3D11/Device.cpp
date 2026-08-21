@@ -120,6 +120,11 @@ SuperGraphicsPipeline *Device::CreateGraphicsPipeline()
 	return new GraphicsPipeline{ this };
 }
 
+SuperComputePipeline *Device::CreateComputePipeline(SuperShader *shader)
+{
+	return new ComputePipeline{ this, shader };
+}
+
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 {
 	return new Buffer{ this, size, type };
@@ -174,7 +179,16 @@ SuperGPUEvent *Device::CreateGPUEvent(const std::string &name)
 
 SuperRenderTarget *Device::CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat, const ClearValue *pClearValues, uint32_t sampleCount)
 {
-	return nullptr;
+	(void)pClearValues;
+	return new RenderTarget{
+		this,
+		width,
+		height,
+		pColorAttachmentFormats,
+		colorAttachmentCount,
+		depthAttachmentFormat,
+		sampleCount
+	};
 }
 
 IDXGIFactory4 *Device::GetDXGIFactory() const

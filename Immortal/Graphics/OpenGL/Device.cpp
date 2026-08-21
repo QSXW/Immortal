@@ -129,6 +129,14 @@ SuperGraphicsPipeline *Device::CreateGraphicsPipeline()
 	return new Pipeline{};
 }
 
+SuperComputePipeline *Device::CreateComputePipeline(SuperShader *shader)
+{
+	Pipeline *pipeline = new Pipeline{};
+	SuperShader *shaders[] = { shader };
+	pipeline->Construct(shaders, 1, {}, {});
+	return pipeline;
+}
+
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 {
 	return new Buffer{ size, type };

@@ -4,6 +4,7 @@
 #include "DescriptorSet.h"
 #include "PhysicalDevice.h"
 #include "Queue.h"
+#include "RenderTarget.h"
 #include "Swapchain.h"
 #include "CommandBuffer.h"
 #include "Shader.h"
@@ -172,7 +173,16 @@ SuperGPUEvent *Device::CreateGPUEvent(const std::string &name)
 
 SuperRenderTarget *Device::CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat, const ClearValue *pClearValues, uint32_t sampleCount)
 {
-	return nullptr;
+	(void)pClearValues;
+	return new RenderTarget{
+		this,
+		width,
+		height,
+		pColorAttachmentFormats,
+		colorAttachmentCount,
+		depthAttachmentFormat,
+		sampleCount
+	};
 }
 
 MTL::CommandQueue *Device::GetCommandQueue(QueueType type)

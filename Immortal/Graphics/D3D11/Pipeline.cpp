@@ -202,6 +202,11 @@ void GraphicsPipeline::SetBlendFactor(ID3D11DeviceContext4 *commandBuffer, const
 ComputePipeline::ComputePipeline(Device *device, SuperShader *_shader) :
     Pipeline{ device }
 {
+	if (!device || !_shader)
+	{
+		return;
+	}
+
 	Shader *shader = InterpretAs<Shader>(_shader);
 	MergeResourceTypes(shader);
 	if (shader->GetStage() != ShaderStage::Compute)
