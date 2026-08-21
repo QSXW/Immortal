@@ -27,7 +27,7 @@ UINT CAST(Buffer::Type type)
 	}
 	if (type & Buffer::Type::Storage)
 	{
-		flags |= D3D11_BIND_UNORDERED_ACCESS;
+		flags |= D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 	}
 	if (type & Buffer::Type::VideoDecoder)
 	{
@@ -68,12 +68,12 @@ Buffer::Buffer():
 
 }
 
-Buffer::Buffer(Device *device, const size_t size, Type type, const void *data) :
+Buffer::Buffer(Device *device, const size_t size, Type type, const void *data, MemoryType memoryType, Format format, uint32_t byteStride) :
     Super{ type, type == Type::ConstantBuffer ? SLALIGN(size, 256) : size },
     NonDispatchableHandle{ device },
     mapFlags{}
 {
-	ConstructHandle(data);
+	ConstructHandle(data, memoryType, format, byteStride);
 }
 
 Buffer::~Buffer()
@@ -81,18 +81,20 @@ Buffer::~Buffer()
 	handle.Reset();
 }
 
-void Buffer::ConstructHandle(const void *data)
+void Buffer::ConstructHandle(const void *data, MemoryType memoryType, Format format, uint32_t byteStride)
 {
+	(void)memoryType;
 	auto type = GetType();
 	uint32_t usage = D3D11_USAGE_DEFAULT;
 	uint32_t accessFlags = GetAccessFlags(type, & usage, &mapFlags);
+	const bool structured = (type & Type::Storage) && format == Format::None && byteStride > 0;
     D3D11_BUFFER_DESC desc = {
 		.ByteWidth           = uint32_t(GetSize()),
 	    .Usage               = D3D11_USAGE(usage),
 		.BindFlags           = CAST(type),
 		.CPUAccessFlags      = accessFlags,
-		.MiscFlags           = 0,
-		.StructureByteStride = 0,
+		.MiscFlags           = structured ? D3D11_RESOURCE_MISC_BUFFER_STRUCTURED : 0U,
+		.StructureByteStride = structured ? byteStride : 0U,
     };
 
     D3D11_SUBRESOURCE_DATA subresource = {

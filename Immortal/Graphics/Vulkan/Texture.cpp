@@ -57,6 +57,8 @@ Texture::Texture(Device *device, Image &&image, ImageView &&/*view*/) :
     Image{ std::move(image) },
     view{}
 {
+	const VkExtent3D &extent = GetExtent();
+	SetMeta(Format{ Image::GetFormat() }, extent.width, extent.height, Image::GetMipLevels(), Image::GetArrayLayers());
 	view = ImageView{ device, GetImage() };
 }
 

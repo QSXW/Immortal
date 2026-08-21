@@ -24,6 +24,9 @@ static void DestroyObject(const DeferredObject &object)
     case ObjectType::Texture:
         delete static_cast<Texture *>(object.Pointer);
         break;
+    case ObjectType::TextureView:
+        delete static_cast<TextureView *>(object.Pointer);
+        break;
     case ObjectType::Buffer:
         delete static_cast<Buffer *>(object.Pointer);
         break;
@@ -595,7 +598,9 @@ void ReleaseObjects(ThreadPool &thread, std::unordered_map<uint64_t, std::vector
                 std::vector<DeferredObject> threadedObjects;
                 for (auto &object : releasedObjects)
                 {
-                    if (object.Type == ObjectType::Texture)
+                    if (object.Type == ObjectType::Texture ||
+                        object.Type == ObjectType::TextureView ||
+                        object.Type == ObjectType::BufferView)
                     {
                         DestroyObject(object);
                     }

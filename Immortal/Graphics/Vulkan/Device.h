@@ -1154,6 +1154,8 @@ public:
 #endif
 
 public:
+    using SuperDevice::CreateBuffer;
+
     Device();
 
     Device(PhysicalDevice *physicalDevice, std::unordered_map<const char *, bool> requestedExtensions = {});
@@ -1192,6 +1194,15 @@ public:
 	virtual SuperBuffer *CreateBuffer(BufferType type, size_t size) override;
 
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride) override;
+
+    virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
+
+    virtual SuperTextureView *CreateTextureView(
+        SuperTexture *texture,
+        uint32_t baseMipLevel = 0,
+        uint32_t baseArrayLayer = 0,
+        uint32_t mipLevelCount = 0,
+        uint32_t arrayLayerCount = 0) override;
 
 	virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 

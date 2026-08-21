@@ -8,6 +8,44 @@ namespace Immortal
 namespace OpenGL
 {
 
+static bool IsSampledTexture(GLenum type)
+{
+	switch (type)
+	{
+	case GL_SAMPLER_2D:
+	case GL_SAMPLER_2D_ARRAY:
+	case GL_SAMPLER_CUBE:
+	case GL_INT_SAMPLER_2D:
+	case GL_INT_SAMPLER_2D_ARRAY:
+	case GL_INT_SAMPLER_CUBE:
+	case GL_UNSIGNED_INT_SAMPLER_2D:
+	case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:
+	case GL_UNSIGNED_INT_SAMPLER_CUBE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool IsStorageImage(GLenum type)
+{
+	switch (type)
+	{
+	case GL_IMAGE_2D:
+	case GL_IMAGE_2D_ARRAY:
+	case GL_IMAGE_CUBE:
+	case GL_INT_IMAGE_2D:
+	case GL_INT_IMAGE_2D_ARRAY:
+	case GL_INT_IMAGE_CUBE:
+	case GL_UNSIGNED_INT_IMAGE_2D:
+	case GL_UNSIGNED_INT_IMAGE_2D_ARRAY:
+	case GL_UNSIGNED_INT_IMAGE_CUBE:
+		return true;
+	default:
+		return false;
+	}
+}
+
 Pipeline::Pipeline() :
     Super{},
     Handle{},
@@ -60,6 +98,20 @@ void Pipeline::SetState()
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_STENCIL_TEST);
     }
+}
+
+static bool IsSampledBuffer(GLenum type)
+{
+	return type == GL_SAMPLER_BUFFER ||
+	       type == GL_INT_SAMPLER_BUFFER ||
+	       type == GL_UNSIGNED_INT_SAMPLER_BUFFER;
+}
+
+static bool IsStorageBufferImage(GLenum type)
+{
+	return type == GL_IMAGE_BUFFER ||
+	       type == GL_INT_IMAGE_BUFFER ||
+	       type == GL_UNSIGNED_INT_IMAGE_BUFFER;
 }
 
 void Pipeline::LikeProgram(Shader **ppShader, size_t shaderCount)
@@ -116,14 +168,33 @@ void Pipeline::Reflect()
         }
 
         DescriptorType descriptorType = DescriptorType::UniformBuffer;
-        if (type == GL_SAMPLER_2D || type == GL_IMAGE_2D)
+        if (IsSampledTexture(type) || IsStorageImage(type) || IsSampledBuffer(type) || IsStorageBufferImage(type))
         {
-            descriptorType = type == GL_IMAGE_2D ? DescriptorType::Image2D : DescriptorType::SamplerImage2D;
-            descriptors.emplace_back(Descriptor{
+			if (IsStorageImage(type))
+			{
+				descriptorType = DescriptorType::Image2D;
+			}
+			else if (IsSampledBuffer(type))
+			{
+				descriptorType = DescriptorType::SamplerBuffer;
+			}
+			else if (IsStorageBufferImage(type))
+			{
+				descriptorType = DescriptorType::ImageBuffer;
+			}
+			else
+			{
+				descriptorType = DescriptorType::SamplerImage2D;
+			}
+            if (descriptors.size() <= size_t(i))
+            {
+                descriptors.resize(i + 1);
+            }
+            descriptors[i] = Descriptor{
                 .handle  = 0,
                 .binding = (uint32_t)i,
                 .type    = descriptorType
-            });
+            };
         }
 
     }

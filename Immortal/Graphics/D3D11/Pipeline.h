@@ -7,6 +7,8 @@
 #include "Graphics/Shader.h"
 #include "Handle.h"
 
+#include <unordered_map>
+
 namespace Immortal
 {
 namespace D3D11
@@ -32,14 +34,27 @@ public:
 		return pushConstants[stage];
     }
 
+	D3D_SHADER_INPUT_TYPE GetResourceType(uint32_t slot) const
+	{
+		auto it = resourceTypes.find(slot);
+		return it != resourceTypes.end() ? it->second : D3D_SIT_TEXTURE;
+	}
+
     void Swap(Pipeline &other)
     {
 		NonDispatchableHandle::Swap(other);
 		std::swap(pushConstants, other.pushConstants);
+		std::swap(resourceTypes, other.resourceTypes);
     }
 
 protected:
+	void MergeResourceTypes(const Shader *shader);
+
+
+protected:
 	LightArray<D3D_PUSH_CONSTANT_DESC, PipelineStage::MaxTypes> pushConstants;
+
+	std::unordered_map<uint32_t, D3D_SHADER_INPUT_TYPE> resourceTypes;
 };
 
 class IMMORTAL_API GraphicsPipeline : public Pipeline, public SuperGraphicsPipeline

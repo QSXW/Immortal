@@ -34,6 +34,7 @@ class IMMORTAL_API Device : public SuperDevice
 {
 public:
     using Primitive = ID3D12Device;
+	using SuperDevice::CreateBuffer;
 	D3D12_OPERATOR_HANDLE()
 
 public:
@@ -77,6 +78,13 @@ public:
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1) override;
 
     virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
+
+    virtual SuperTextureView *CreateTextureView(
+        SuperTexture *texture,
+        uint32_t baseMipLevel = 0,
+        uint32_t baseArrayLayer = 0,
+        uint32_t mipLevelCount = 0,
+        uint32_t arrayLayerCount = 0) override;
 
     virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 

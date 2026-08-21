@@ -24,9 +24,9 @@ Texture::Texture(Device *device, Format format, uint32_t width, uint32_t height,
     descriptor->setWidth(width);
     descriptor->setHeight(height);
     descriptor->setMipmapLevelCount(mipLevels);
-    descriptor->setArrayLength(arrayLayers);
+    descriptor->setArrayLength(arrayLayers > 1 && arrayLayers != 6 ? arrayLayers : 1);
     descriptor->setSampleCount(1);
-    descriptor->setTextureType(arrayLayers > 1 ? MTL::TextureTypeCube : MTL::TextureType2D);
+    descriptor->setTextureType(arrayLayers == 6 ? MTL::TextureTypeCube : (arrayLayers > 1 ? MTL::TextureType2DArray : MTL::TextureType2D));
     descriptor->setAllowGPUOptimizedContents(true);
 
     MTL::ResourceOptions resourceOptions = MTL::ResourceStorageModePrivate;
@@ -52,7 +52,16 @@ Texture::Texture(MTL::Texture *texture) :
     Super{},
     Handle<MTL::Texture>{ texture->retain() }
 {
-    SetMeta(handle->width(), handle->height(), handle->mipmapLevelCount(), handle->arrayLength());
+    uint32_t arrayLayers = uint32_t(handle->arrayLength());
+    if (handle->textureType() == MTL::TextureTypeCube)
+    {
+        arrayLayers = 6;
+    }
+    else if (handle->textureType() == MTL::TextureTypeCubeArray)
+    {
+        arrayLayers *= 6;
+    }
+    SetMeta(Format::None, handle->width(), handle->height(), handle->mipmapLevelCount(), arrayLayers);
 }
 
 Texture::~Texture()

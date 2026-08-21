@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Graphics/DescriptorSet.h"
+#include "Graphics/BufferView.h"
+#include "Graphics/TextureView.h"
 #include "Descriptor.h"
 #include "Handle.h"
 
@@ -39,6 +41,8 @@ public:
 	virtual void Set(uint32_t slot, SuperBufferView *view) override;
 
 	virtual void Set(uint32_t slot, SuperTexture *texture) override;
+
+	virtual void Set(uint32_t slot, SuperTextureView *view) override;
 
 	void SetUavMip(uint32_t slot, SuperTexture *texture, uint32_t mipSlice) override;
 

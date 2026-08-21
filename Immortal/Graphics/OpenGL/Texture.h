@@ -46,6 +46,11 @@ public:
 		return dataType.BinaryType;
     }
 
+    GLenum GetTarget() const
+    {
+        return target;
+    }
+
 	operator bool() const
 	{
 		return handle != Handle::Invalid;
@@ -55,10 +60,13 @@ public:
 	{
 		Handle::Swap(other);
 		std::swap(dataType, other.dataType);
+		std::swap(target,   other.target);
 	}
 
 protected:
     DataType dataType;
+
+    GLenum target;
 };
 
 Texture::DataType NativeTypeToOpenGl(Format format);

@@ -14,7 +14,7 @@ namespace D3D12
 class Device;
 class Buffer;
 class DescriptorHeap;
-class BufferView : public SuperBufferView, public NonDispatchableHandle
+class IMMORTAL_API BufferView : public SuperBufferView, public NonDispatchableHandle
 {
 public:
     BufferView(Device *device, Buffer *buffer, Format format);
@@ -27,9 +27,13 @@ public:
 	void Create(Buffer *buffer, Format format, uint32_t byteStride);
 
 public:
-    Descriptor GetDescriptor() const
+    D3D12_CPU_DESCRIPTOR_HANDLE GetDescriptor(D3D12_DESCRIPTOR_RANGE_TYPE type) const
     {
-        return descriptor;
+        if (type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV || type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+        {
+            return descriptor[type];
+        }
+        return {};
     }
 
 public:

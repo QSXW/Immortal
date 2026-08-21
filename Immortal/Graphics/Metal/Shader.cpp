@@ -83,6 +83,7 @@ std::string Shader::GetMetalShaderSource(const std::string &source, const std::s
     compilerMSL.reset(new spirv_cross::CompilerMSL((uint32_t *)spirv.data(), spirv.size() >> 2));
     spirv_cross::CompilerMSL::Options options = compilerMSL->get_msl_options();
     options.make_msl_version(3, 1);
+    options.texture_buffer_native = true;
     compilerMSL->set_msl_options(options);
 
     auto msl = compilerMSL->compile();

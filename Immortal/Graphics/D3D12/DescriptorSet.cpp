@@ -4,6 +4,7 @@
 #include "Buffer.h"
 #include "BufferView.h"
 #include "Texture.h"
+#include "TextureView.h"
 #include "Sampler.h"
 #include "Pipeline.h"
 
@@ -98,7 +99,7 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *view)
 	ClearTextureBinding(slot);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	auto &rangeType = rangeTypes[slot];
-	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = D3D12_CPU_DESCRIPTOR_HANDLE(InterpretAs<BufferView>(view)->GetDescriptor());
+	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = InterpretAs<BufferView>(view)->GetDescriptor(rangeType);
 	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], descriptorHandle, type);
 }
 
@@ -110,6 +111,16 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 	auto &rangeType = rangeTypes[slot];
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? texture->GetUAVDescriptor(0) : texture->GetDescriptor();
 	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], descriptorHandle, type);
+	TrackTextureBinding(slot, texture, rangeType);
+}
+
+void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
+{
+	TextureView *view = InterpretAs<TextureView>(_view);
+	Texture *texture = InterpretAs<Texture>(view->GetTexture());
+	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+	auto &rangeType = rangeTypes[slot];
+	SetDescriptorSlot(this, descriptors[type], indexMap[rangeType][slot], view->GetDescriptor(rangeType), type);
 	TrackTextureBinding(slot, texture, rangeType);
 }
 

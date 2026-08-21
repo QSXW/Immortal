@@ -159,16 +159,17 @@ static uint32_t CreateTexture(GLenum target, uint32_t width, uint32_t height, co
 }
 
 Texture::Texture() :
-    Handle{}
+    Handle{},
+    target{ GL_TEXTURE_2D }
 {
 
 }
 
 Texture::Texture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type) :
-    Handle{}
+    Handle{},
+    target{ GL_TEXTURE_2D }
 {
 	SetMeta(format, width, height, mipLevels, arrayLayers);
-	GLenum target = GL_TEXTURE_2D;
 	if (arrayLayers == 6)
 	{
 		target = GL_TEXTURE_CUBE_MAP;
@@ -181,7 +182,14 @@ Texture::Texture(Format format, uint32_t width, uint32_t height, uint16_t mipLev
 	dataType = NativeTypeToOpenGl(format);
 
 	glCreateTextures(target, 1, &handle);
-	glTextureStorage2D(handle, mipLevels, dataType.SizedFormat, width, height);
+	if (target == GL_TEXTURE_2D_ARRAY)
+	{
+		glTextureStorage3D(handle, mipLevels, dataType.SizedFormat, width, height, arrayLayers);
+	}
+	else
+	{
+		glTextureStorage2D(handle, mipLevels, dataType.SizedFormat, width, height);
+	}
 }
 
 Texture::~Texture()

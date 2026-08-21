@@ -28,7 +28,8 @@ Shader::Shader() :
     NonDispatchableHandle{},
     handle{},
     stage{},
-    pushConstant{}
+    pushConstant{},
+    resourceTypes{}
 {
 
 }
@@ -37,7 +38,8 @@ Shader::Shader(Device *device, const std::string &name, ShaderSourceType sourceT
     NonDispatchableHandle{ device },
     handle{},
     stage{ stage },
-    pushConstant{}
+    pushConstant{},
+    resourceTypes{}
 {
 	LoadByteCodesFromSource(name, stage, source, entryPoint);
 
@@ -102,6 +104,16 @@ void Shader::Reflect(ID3D11ShaderReflection *shaderRelection)
 		{
 			pushConstant.Binding = i;
 			pushConstant.Size = bufferDesc.Size;
+		}
+	}
+
+	for (uint32_t i = 0; i < desc.BoundResources; i++)
+	{
+		D3D11_SHADER_INPUT_BIND_DESC inputDesc{};
+		Check(shaderRelection->GetResourceBindingDesc(i, &inputDesc));
+		if (inputDesc.Type != D3D_SIT_CBUFFER && inputDesc.Type != D3D_SIT_SAMPLER)
+		{
+			resourceTypes[inputDesc.BindPoint] = inputDesc.Type;
 		}
 	}
 }

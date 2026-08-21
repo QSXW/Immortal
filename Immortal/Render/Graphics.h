@@ -32,6 +32,7 @@ enum class ObjectType
     Swapchain,
     Window,
     WindowCapture,
+    TextureView,
 };
 
 struct DeferredObject

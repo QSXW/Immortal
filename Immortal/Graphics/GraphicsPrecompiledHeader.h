@@ -44,6 +44,7 @@
 #include "SPIRVReflector.h"
 #include "Swapchain.h"
 #include "Texture.h"
+#include "TextureView.h"
 #include "Types.h"
 #include "Window.h"
 #include "WindowCapture.h"
@@ -74,6 +75,7 @@
 #include "D3D/PhysicalDevice.h"
 
 #include "D3D11/Buffer.h"
+#include "D3D11/BufferView.h"
 #include "D3D11/CommandBuffer.h"
 #include "D3D11/Common.h"
 #include "D3D11/Descriptor.h"
@@ -91,6 +93,7 @@
 #include "D3D11/Shader.h"
 #include "D3D11/Swapchain.h"
 #include "D3D11/Texture.h"
+#include "D3D11/TextureView.h"
 #include "D3D11/WindowCapture.h"
 
 #include "D3D12/AccelerationStructure.h"
@@ -119,6 +122,7 @@
 #include "D3D12/Shader.h"
 #include "D3D12/Swapchain.h"
 #include "D3D12/Texture.h"
+#include "D3D12/TextureView.h"
 #include "D3D12/VideoCommon.h"
 #include "D3D12/VideoDecodeCommandList.h"
 #include "D3D12/VideoDecoder.h"
@@ -127,6 +131,7 @@
 #endif
 
 #include "OpenGL/Buffer.h"
+#include "OpenGL/BufferView.h"
 #include "OpenGL/CommandBuffer.h"
 #include "OpenGL/Common.h"
 #include "OpenGL/Descriptor.h"
@@ -142,12 +147,14 @@
 #include "OpenGL/Shader.h"
 #include "OpenGL/Swapchain.h"
 #include "OpenGL/Texture.h"
+#include "OpenGL/TextureView.h"
 #include "OpenGL/VertexArray.h"
 
 #include "Vulkan/AccelerationStructure.h"
 #include "Vulkan/Attachment.h"
 #include "Vulkan/Barrier.h"
 #include "Vulkan/Buffer.h"
+#include "Vulkan/BufferView.h"
 #include "Vulkan/CommandBuffer.h"
 #include "Vulkan/CommandPool.h"
 #include "Vulkan/Common.h"
@@ -176,6 +183,7 @@
 #include "Vulkan/Surface.h"
 #include "Vulkan/Swapchain.h"
 #include "Vulkan/Texture.h"
+#include "Vulkan/TextureView.h"
 #include "Vulkan/TimelineCommandBuffer.h"
 #include "Vulkan/TimelineCommandPool.h"
 #include "Vulkan/VideoSession.h"

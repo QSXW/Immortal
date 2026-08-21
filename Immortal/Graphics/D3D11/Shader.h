@@ -5,6 +5,8 @@
 #include "Graphics/Shader.h"
 #include "Algorithm/LightArray.h"
 
+#include <unordered_map>
+
 namespace Immortal
 {
 namespace D3D11
@@ -44,6 +46,11 @@ public:
 		return stage;
 	}
 
+	const std::unordered_map<uint32_t, D3D_SHADER_INPUT_TYPE> &GetResourceTypes() const
+	{
+		return resourceTypes;
+	}
+
 	template <class T>
 	ComPtr<T> Get()
 	{
@@ -59,6 +66,7 @@ public:
 		std::swap(byteCodes,    other.byteCodes   );
 		std::swap(stage,        other.stage       );
 		std::swap(pushConstant, other.pushConstant);
+		std::swap(resourceTypes, other.resourceTypes);
 	}
 
 protected:
@@ -72,6 +80,8 @@ protected:
 	ShaderStage stage;
 
 	D3D_PUSH_CONSTANT_DESC pushConstant;
+
+	std::unordered_map<uint32_t, D3D_SHADER_INPUT_TYPE> resourceTypes;
 };
 
 }

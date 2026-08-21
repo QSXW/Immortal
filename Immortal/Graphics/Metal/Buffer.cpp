@@ -21,7 +21,8 @@ Buffer::Buffer(Device *device, Type type, size_t size, const void *data) :
     mappedSize{}
 {
     MTL::ResourceOptions resourceOptions = MTL::ResourceStorageModeManaged;
-    handle = device->GetHandle()->newBuffer(size, resourceOptions);
+    const size_t allocationSize = (type & Type::Storage) ? SLALIGN(size, TextureAlignment) : size;
+    handle = device->GetHandle()->newBuffer(allocationSize, resourceOptions);
 
     if (data)
     {

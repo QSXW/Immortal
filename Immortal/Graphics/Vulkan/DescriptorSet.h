@@ -6,7 +6,9 @@
 #include "Algorithm/LightArray.h"
 #include "Graphics/DescriptorSet.h"
 #include "Graphics/Buffer.h"
+#include "Graphics/BufferView.h"
 #include "Graphics/Texture.h"
+#include "Graphics/TextureView.h"
 #include "Graphics/Sampler.h"
 
 namespace Immortal
@@ -32,7 +34,11 @@ public:
 
     virtual void Set(uint32_t slot, SuperBuffer *buffer) override;
 
+    virtual void Set(uint32_t slot, SuperBufferView *view) override;
+
 	virtual void Set(uint32_t slot, SuperTexture *texture) override;
+
+	virtual void Set(uint32_t slot, SuperTextureView *view) override;
 
 	void SetUavMip(uint32_t slot, SuperTexture *texture, uint32_t mipSlice) override;
 

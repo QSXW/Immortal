@@ -1,7 +1,9 @@
 #include "DescriptorSet.h"
 #include "Device.h"
 #include "Buffer.h"
+#include "BufferView.h"
 #include "Texture.h"
+#include "TextureView.h"
 #include "Sampler.h"
 #include "Pipeline.h"
 
@@ -41,7 +43,7 @@ void SetResource(MTL::RenderCommandEncoder *renderCommandEncoder, const std::vec
 				renderCommandEncoder->setVertexBuffer(data[i], 0, j);
 				renderCommandEncoder->setFragmentBuffer(data[i], 0, j);
 			}
-            j++;
+			j++;
 		}
 	}
 }
@@ -65,7 +67,7 @@ void SetResource(MTL::ComputeCommandEncoder *computeCommandEncoder, const std::v
 			{
 				computeCommandEncoder->setBuffer(data[i], 0, j);
 			}
-            j++;
+			j++;
 		}
 	}
 }
@@ -88,9 +90,48 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 	SetTemplate<Buffer>(slot, _buffer, buffers);
 }
 
+void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
+{
+	BufferView *view = InterpretAs<BufferView>(_view);
+	if (view->IsTexelView())
+	{
+		if (slot >= textures.size())
+		{
+			textures.resize(slot + 1);
+		}
+		textures[slot] = view->GetTextureHandle();
+		if (slot < buffers.size())
+		{
+			buffers[slot] = nullptr;
+		}
+	}
+	else
+	{
+		if (slot >= buffers.size())
+		{
+			buffers.resize(slot + 1);
+		}
+		buffers[slot] = view->GetBufferHandle();
+		if (slot < textures.size())
+		{
+			textures[slot] = nullptr;
+		}
+	}
+}
+
 void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 {
 	SetTemplate<Texture>(slot, _texture, textures);
+}
+
+void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
+{
+	TextureView *view = InterpretAs<TextureView>(_view);
+	if (slot >= textures.size())
+	{
+		textures.resize(slot + 1);
+	}
+	textures[slot] = view->GetHandle();
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)

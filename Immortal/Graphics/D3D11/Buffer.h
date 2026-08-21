@@ -23,7 +23,14 @@ public:
 public:
     Buffer();
 
-    Buffer(Device *device, const size_t size, Type type, const void *data = nullptr);
+    Buffer(
+        Device *device,
+        const size_t size,
+        Type type,
+        const void *data = nullptr,
+        MemoryType memoryType = MemoryType::Host,
+        Format format = Format::None,
+        uint32_t byteStride = 0);
 
     virtual ~Buffer() override;
 
@@ -53,7 +60,7 @@ public:
     }
 
 protected:
-	void ConstructHandle(const void *data = nullptr);
+	void ConstructHandle(const void *data, MemoryType memoryType, Format format, uint32_t byteStride);
 
 protected:
     Descriptor<SRV> descriptor;

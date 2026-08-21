@@ -6,10 +6,12 @@
 #include "Shared/Async.h"
 
 #include "Buffer.h"
+#include "BufferView.h"
 #include "DescriptorSet.h"
 #include "GPUEvent.h"
 #include "Pipeline.h"
 #include "Texture.h"
+#include "TextureView.h"
 #include "Surface.h"
 #include "Swapchain.h"
 #include "Sampler.h"
@@ -389,6 +391,33 @@ SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride)
 {
     return new Buffer{ this, type, size, memoryType, byteStride };
+}
+
+SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)
+{
+    return new BufferView{
+        this,
+        InterpretAs<Buffer>(_buffer),
+        format,
+        format != Format::None ? uint32_t(format.GetTexelSize()) : byteStride
+    };
+}
+
+SuperTextureView *Device::CreateTextureView(
+    SuperTexture *_texture,
+    uint32_t baseMipLevel,
+    uint32_t baseArrayLayer,
+    uint32_t mipLevelCount,
+    uint32_t arrayLayerCount)
+{
+    return new TextureView{
+        this,
+        InterpretAs<Texture>(_texture),
+        baseMipLevel,
+        baseArrayLayer,
+        mipLevelCount,
+        arrayLayerCount
+    };
 }
 
 SuperDescriptorSet *Device::CreateDescriptorSet(SuperPipeline *pipeline)

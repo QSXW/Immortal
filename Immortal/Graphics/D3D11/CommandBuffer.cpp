@@ -82,13 +82,23 @@ void CommandBuffer::SetDescriptorSet(SuperDescriptorSet *_descriptorSet)
 		auto &shaderResourceViewTable = descriptorSet->GetShaderResourceViewTable();
 		for (auto &[slot, shaderResourceView] : shaderResourceViewTable)
 		{
+			handle->VSSetShaderResources(slot, 1, &shaderResourceView);
 			handle->PSSetShaderResources(slot, 1, &shaderResourceView);
+			handle->CSSetShaderResources(slot, 1, &shaderResourceView);
+		}
+
+		auto &unorderedAccessViewTable = descriptorSet->GetUnorderedAccessViewTable();
+		for (auto &[slot, unorderedAccessView] : unorderedAccessViewTable)
+		{
+			handle->CSSetUnorderedAccessViews(slot, 1, &unorderedAccessView, nullptr);
 		}
 
 		auto &samplerDescriptorTable = descriptorSet->GetSamplerDescriptorTable();
 		for (auto &[slot, samplerState] : samplerDescriptorTable)
 		{
+			handle->VSSetSamplers(slot, 1, &samplerState);
 			handle->PSSetSamplers(slot, 1, &samplerState);
+			handle->CSSetSamplers(slot, 1, &samplerState);
 		}
 	});
 }

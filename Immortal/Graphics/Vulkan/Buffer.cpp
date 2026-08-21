@@ -20,7 +20,9 @@ inline VkBufferUsageFlags SelectBufferUsage(Buffer::Type type)
     }
     if (type & (Buffer::Type::Storage | Buffer::Type::Scratch))
     {
-        flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+		         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
+		         VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
     }
     if (type & Buffer::Type::Vertex)
     {

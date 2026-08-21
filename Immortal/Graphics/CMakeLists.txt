@@ -19,6 +19,8 @@ list(TRANSFORM D3D_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/D3D/")
 set(D3D11_FILES
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandBuffer.cpp
     CommandBuffer.h
     Common.h
@@ -52,6 +54,8 @@ set(D3D11_FILES
     Shader.h
     Texture.cpp
     Texture.h
+    TextureView.cpp
+    TextureView.h
     WindowCapture.cpp
     WindowCapture.h)
 
@@ -107,6 +111,8 @@ set(D3D12_FILES
     Shader.h
     Texture.cpp
     Texture.h
+    TextureView.cpp
+    TextureView.h
     VideoCommon.h
     VideoDecodeCommandList.h
     VideoDecoder.cpp
@@ -120,6 +126,8 @@ list(TRANSFORM D3D12_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/D3D12/")
 set(OPENGL_FILES
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandBuffer.cpp
     CommandBuffer.h
     Common.h
@@ -149,6 +157,8 @@ set(OPENGL_FILES
     Swapchain.h
     Texture.cpp
     Texture.h
+    TextureView.cpp
+    TextureView.h
     VertexArray.h)
 
 list(TRANSFORM OPENGL_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/OpenGL/")
@@ -160,6 +170,8 @@ set(VULKAN_FILES
    Barrier.h
    Buffer.cpp
    Buffer.h
+   BufferView.cpp
+   BufferView.h
    Common.cpp
    Common.h
    Device.cpp
@@ -209,6 +221,8 @@ set(VULKAN_FILES
    Surface.h
    Texture.cpp
    Texture.h
+   TextureView.cpp
+   TextureView.h
    TimelineCommandBuffer.cpp
    TimelineCommandBuffer.h
    TimelineCommandPool.cpp
@@ -228,6 +242,8 @@ set(METAL_FILES
     AccelerationStructure.h
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandBuffer.cpp
     CommandBuffer.h
     Common.h
@@ -255,7 +271,9 @@ set(METAL_FILES
     Swapchain.mm
     Swapchain.h
     Texture.cpp
-    Texture.h)
+    Texture.h
+    TextureView.cpp
+    TextureView.h)
 
 list(TRANSFORM METAL_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Metal/")
 
@@ -299,6 +317,7 @@ set(GRAPHICS_FILES
     Swapchain.h
     Texture.cpp
     Texture.h
+    TextureView.h
     Types.h
     Window.cpp
     Window.h

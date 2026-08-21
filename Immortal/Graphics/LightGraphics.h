@@ -20,6 +20,7 @@
 #include "Graphics/Shader.h"
 #include "Graphics/Swapchain.h"
 #include "Graphics/Texture.h"
+#include "Graphics/TextureView.h"
 #include "Graphics/Types.h"
 #include "Graphics/Window.h"
 #include "Graphics/WindowCapture.h"

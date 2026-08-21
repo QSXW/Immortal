@@ -9,25 +9,27 @@ namespace OpenGL
 
 static Buffer::BindPointType SelectBindPoint(BufferType type)
 {
-	switch (type)
+	if (type & BufferType::Storage)
 	{
-		case BufferType::Index:
-			return GL_ELEMENT_ARRAY_BUFFER;
-			break;
-
-		case BufferType::Vertex:
-			return GL_ARRAY_BUFFER;
-
-        case BufferType::TransferSource:
-			return GL_COPY_READ_BUFFER;
-
-        case BufferType::TransferDestination:
-			return GL_COPY_WRITE_BUFFER;
-
-        case BufferType::ConstantBuffer:
-		default:
-			return GL_UNIFORM_BUFFER;
+		return GL_SHADER_STORAGE_BUFFER;
 	}
+	if (type & BufferType::Index)
+	{
+		return GL_ELEMENT_ARRAY_BUFFER;
+	}
+	if (type & BufferType::Vertex)
+	{
+		return GL_ARRAY_BUFFER;
+	}
+	if (type & BufferType::TransferSource)
+	{
+		return GL_COPY_READ_BUFFER;
+	}
+	if (type & BufferType::TransferDestination)
+	{
+		return GL_COPY_WRITE_BUFFER;
+	}
+	return GL_UNIFORM_BUFFER;
 }
 
 Buffer::Buffer(uint64_t size, Type type) :
@@ -48,10 +50,9 @@ Buffer::Buffer(uint64_t size, Type type) :
 
 Buffer::Buffer(uint64_t size, const void *data, Type type) :
     Super{ type, size },
-    Handle{}
+    Handle{},
+    bindPoint{ SelectBindPoint(type) }
 {
-    SelectBindPoint(type);
-
     glCreateBuffers(1, &handle);
     glBindBuffer(bindPoint, handle);
     glBufferData(bindPoint, size, data, GL_STATIC_DRAW);

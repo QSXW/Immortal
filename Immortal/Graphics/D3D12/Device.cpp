@@ -3,6 +3,7 @@
 #include "PhysicalDevice.h"
 #include "Buffer.h"
 #include "BufferView.h"
+#include "TextureView.h"
 #include "Sampler.h"
 #include "Event.h"
 #include "DescriptorPool.h"
@@ -229,6 +230,23 @@ SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, u
 	}
 
 	return new BufferView{ this, buffer, byteStride };
+}
+
+SuperTextureView *Device::CreateTextureView(
+    SuperTexture *_texture,
+    uint32_t baseMipLevel,
+    uint32_t baseArrayLayer,
+    uint32_t mipLevelCount,
+    uint32_t arrayLayerCount)
+{
+    return new TextureView{
+        this,
+        InterpretAs<Texture>(_texture),
+        baseMipLevel,
+        baseArrayLayer,
+        mipLevelCount,
+        arrayLayerCount
+    };
 }
 
 SuperDescriptorSet *Device::CreateDescriptorSet(SuperPipeline *pipeline)

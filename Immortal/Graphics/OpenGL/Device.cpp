@@ -2,6 +2,7 @@
 #include <GLFW/glfw3.h>
 
 #include "Buffer.h"
+#include "BufferView.h"
 #include "CommandBuffer.h"
 #include "Pipeline.h"
 #include "Queue.h"
@@ -10,6 +11,7 @@
 #include "Shader.h"
 #include "Swapchain.h"
 #include "Texture.h"
+#include "TextureView.h"
 #include "GPUEvent.h"
 #include "DescriptorSet.h"
 #include "Shared/Log.h"
@@ -132,9 +134,41 @@ SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 	return new Buffer{ size, type };
 }
 
+SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride)
+{
+	(void)memoryType;
+	(void)byteStride;
+	return new Buffer{ size, type };
+}
+
+SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)
+{
+	return new BufferView{
+		InterpretAs<Buffer>(_buffer),
+		format,
+		format != Format::None ? uint32_t(format.GetTexelSize()) : byteStride
+	};
+}
+
 SuperTexture *Device::CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type)
 {
 	return new Texture{ format, width, height, mipLevels, arrayLayers, type };
+}
+
+SuperTextureView *Device::CreateTextureView(
+	SuperTexture *_texture,
+	uint32_t baseMipLevel,
+	uint32_t baseArrayLayer,
+	uint32_t mipLevelCount,
+	uint32_t arrayLayerCount)
+{
+	return new TextureView{
+		InterpretAs<Texture>(_texture),
+		baseMipLevel,
+		baseArrayLayer,
+		mipLevelCount,
+		arrayLayerCount
+	};
 }
 
 SuperDescriptorSet *Device::CreateDescriptorSet(SuperPipeline *pipeline)

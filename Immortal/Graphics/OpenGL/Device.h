@@ -11,6 +11,8 @@ namespace OpenGL
 class IMMORTAL_API Device : public SuperDevice
 {
 public:
+	using SuperDevice::CreateBuffer;
+
 	Device();
 
 	virtual ~Device() override;
@@ -42,7 +44,18 @@ public:
 
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size) override;
 
+    virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1) override;
+
+    virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
+
     virtual SuperTexture *CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels = 1, uint16_t arrayLayers = 1, TextureType type = TextureType::None) override;
+
+    virtual SuperTextureView *CreateTextureView(
+        SuperTexture *texture,
+        uint32_t baseMipLevel = 0,
+        uint32_t baseArrayLayer = 0,
+        uint32_t mipLevelCount = 0,
+        uint32_t arrayLayerCount = 0) override;
 
     virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 

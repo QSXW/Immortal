@@ -26,6 +26,7 @@ IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(RenderTarget,           RenderTarget);
 IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(Texture,                Texture);
 IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(Buffer,                 Buffer);
 IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(BufferView,             BufferView);
+IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(TextureView,            TextureView);
 IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(CommandBuffer,          CommandBuffer);
 IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(DescriptorSet,          DescriptorSet);
 IMMORTAL_GOBJECT_TYPE_SPECIALIZATION(GPUEvent,               GPUEvent);

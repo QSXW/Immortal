@@ -40,6 +40,14 @@ Pipeline::~Pipeline()
 
 }
 
+void Pipeline::MergeResourceTypes(const Shader *shader)
+{
+	for (const auto &[slot, type] : shader->GetResourceTypes())
+	{
+		resourceTypes[slot] = type;
+	}
+}
+
 GraphicsPipeline::GraphicsPipeline(Device *device) :
     Pipeline{ device },
     handle{},
@@ -67,6 +75,7 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
 	for (size_t i = 0; i < shaderCount; i++)
 	{
 		Shader *shader = ppShader[i];		
+		MergeResourceTypes(shader);
 		if (shader->GetStage() == ShaderStage::Vertex)
 		{
 			vertexShader = shader->Get<ID3D11VertexShader>();
@@ -194,6 +203,7 @@ ComputePipeline::ComputePipeline(Device *device, SuperShader *_shader) :
     Pipeline{ device }
 {
 	Shader *shader = InterpretAs<Shader>(_shader);
+	MergeResourceTypes(shader);
 	if (shader->GetStage() != ShaderStage::Compute)
     {
         LOG::ERR("Failed to create compute pipeline with a non compute stage shader");

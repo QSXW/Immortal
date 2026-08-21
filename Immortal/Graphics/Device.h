@@ -12,6 +12,7 @@ class Queue;
 class Buffer;
 class BufferView;
 class Texture;
+class TextureView;
 class Window;
 class Swapchain;
 class CommandBuffer;
@@ -135,6 +136,11 @@ public:
 		return CreateBuffer(type, size, memoryType, format != Format::None ? format.GetTexelSize() : 1);
     }
 
+    Buffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, Format::ValueType format)
+    {
+        return CreateBuffer(type, size, memoryType, Format{ format });
+    }
+
 	virtual Buffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1)
 	{
 		return nullptr;
@@ -149,6 +155,20 @@ public:
 	 * @brief Create a texture
 	 */
     virtual Texture *CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels = 1, uint16_t arrayLayers = 1, TextureType type = TextureType::None) = 0;
+
+    /**
+     * @brief Create a texture view over a mip/layer subresource range.
+     * A zero mip or layer count selects all remaining subresources.
+     */
+    virtual TextureView *CreateTextureView(
+        Texture *texture,
+        uint32_t baseMipLevel = 0,
+        uint32_t baseArrayLayer = 0,
+        uint32_t mipLevelCount = 0,
+        uint32_t arrayLayerCount = 0)
+    {
+        return nullptr;
+    }
 
     /**
      * @brief Create a descriptor set, which is used to bind all of the resources that the pipeline will used at once

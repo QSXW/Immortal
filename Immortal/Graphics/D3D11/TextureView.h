@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Common.h"
+#include "Descriptor.h"
+#include "Graphics/TextureView.h"
+#include "Handle.h"
+
+namespace Immortal
+{
+namespace D3D11
+{
+
+class Device;
+class Texture;
+class IMMORTAL_API TextureView : public SuperTextureView, public NonDispatchableHandle
+{
+public:
+    TextureView(
+        Device *device,
+        Texture *texture,
+        uint32_t baseMipLevel,
+        uint32_t baseArrayLayer,
+        uint32_t mipLevelCount,
+        uint32_t arrayLayerCount);
+
+    virtual ~TextureView() override = default;
+
+    const Descriptor<SRV> &GetDescriptor() const
+    {
+        return descriptor;
+    }
+
+    const Descriptor<UAV> &GetUAV() const
+    {
+        return uav;
+    }
+
+private:
+    Descriptor<SRV> descriptor;
+
+    Descriptor<UAV> uav;
+};
+
+}
+}

@@ -8,12 +8,57 @@
 namespace Immortal
 {
 
-class BufferView : public IObject
+class Buffer;
+class IMMORTAL_API BufferView : public IObject
 {
 public:
+    BufferView() :
+        buffer{},
+        format{ Format::None },
+        byteStride{}
+    {
+
+    }
+
     virtual ~BufferView() = default;
+
+    Buffer *GetBuffer() const
+    {
+        return buffer;
+    }
+
+    const Format &GetFormat() const
+    {
+        return format;
+    }
+
+    uint32_t GetByteStride() const
+    {
+        return byteStride;
+    }
+
+protected:
+    BufferView(Buffer *buffer, Format format, uint32_t byteStride) :
+        buffer{ buffer },
+        format{ format },
+        byteStride{ byteStride }
+    {
+
+    }
+
+protected:
+    Buffer *buffer;
+
+    Format format;
+
+    uint32_t byteStride;
 };
 
 using SuperBufferView = BufferView;
+
+namespace Interface
+{
+    using BufferView = SuperBufferView;
+}
 
 }

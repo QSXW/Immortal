@@ -96,9 +96,9 @@ public:
 
 	}
 
-    DescriptorHandle operator[](uint32_t index)
+    DescriptorHandle operator[](uint32_t index) const
     {
-		DescriptorHandle handle{ (D3D12_CPU_DESCRIPTOR_HANDLE &) *this };
+		DescriptorHandle handle{ static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE &>(*this) };
 		return handle.Offset(index, incrementSize);
     }
 
