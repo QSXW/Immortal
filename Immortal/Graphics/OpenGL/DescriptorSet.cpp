@@ -119,6 +119,7 @@ void DescriptorSet::BindDescriptorTable()
 				break;
 			case DescriptorType::Sampler:
 				glBindSampler(desciptor.binding, desciptor.handle);
+				break;
 			case DescriptorType::SamplerImage2D:
 				glBindTextureUnit(desciptor.binding, desciptor.handle);
 				if (sampler)

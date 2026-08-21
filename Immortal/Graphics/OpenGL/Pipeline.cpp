@@ -114,6 +114,28 @@ static bool IsStorageBufferImage(GLenum type)
 	       type == GL_UNSIGNED_INT_IMAGE_BUFFER;
 }
 
+static void AddDescriptors(std::vector<Descriptor> &descriptors, uint32_t binding, uint32_t count, DescriptorType type)
+{
+	const uint32_t end = binding + count;
+	if (descriptors.size() < end)
+	{
+		descriptors.resize(end);
+	}
+
+	for (uint32_t slot = binding; slot < end; slot++)
+	{
+		Descriptor &descriptor = descriptors[slot];
+		if (descriptor.type != DescriptorType::None && descriptor.type != type)
+		{
+			LOG::ERR("OpenGL pipeline binding {} is shared by incompatible descriptor types", slot);
+			continue;
+		}
+
+		descriptor.binding = slot;
+		descriptor.type = type;
+	}
+}
+
 void Pipeline::LikeProgram(Shader **ppShader, size_t shaderCount)
 {
     handle = glCreateProgram();
@@ -147,57 +169,77 @@ void Pipeline::LikeProgram(Shader **ppShader, size_t shaderCount)
 
 void Pipeline::Reflect()
 {
-    GLsizei length;
-    GLint size;
-    GLenum type;
-    GLchar name[256] = {};
+	descriptors.clear();
+	pushConstantIndex = PUSH_CONSTANT_LOCATION;
 
-    GLint numUniform;
-    glGetProgramiv(handle, GL_ACTIVE_UNIFORMS, &numUniform);
+	GLint numUniforms = 0;
+	glGetProgramiv(handle, GL_ACTIVE_UNIFORMS, &numUniforms);
+	for (GLint i = 0; i < numUniforms; i++)
+	{
+		GLsizei length = 0;
+		GLint count = 0;
+		GLenum type = GL_NONE;
+		GLchar name[256] = {};
+		glGetActiveUniform(handle, GLuint(i), sizeof(name), &length, &count, &type, name);
 
-    uint32_t bufferIndex = 0;
+		DescriptorType descriptorType = DescriptorType::None;
+		if (IsStorageImage(type))
+		{
+			descriptorType = DescriptorType::Image2D;
+		}
+		else if (IsSampledBuffer(type))
+		{
+			descriptorType = DescriptorType::SamplerBuffer;
+		}
+		else if (IsStorageBufferImage(type))
+		{
+			descriptorType = DescriptorType::ImageBuffer;
+		}
+		else if (IsSampledTexture(type))
+		{
+			descriptorType = DescriptorType::SamplerImage2D;
+		}
 
-    for (int i = 0; i < numUniform; i++)
-    {
-        glGetActiveUniform(handle, i, sizeof(name), &length, &size, &type, name);
-        if (std::string{name}.find("push_constant") != std::string::npos ||
-            std::string{name}.find("PushConstant") != std::string::npos)
-        {
-            pushConstantIndex = i;
-            continue;
-        }
+		if (descriptorType == DescriptorType::None)
+		{
+			continue;
+		}
 
-        DescriptorType descriptorType = DescriptorType::UniformBuffer;
-        if (IsSampledTexture(type) || IsStorageImage(type) || IsSampledBuffer(type) || IsStorageBufferImage(type))
-        {
-			if (IsStorageImage(type))
-			{
-				descriptorType = DescriptorType::Image2D;
-			}
-			else if (IsSampledBuffer(type))
-			{
-				descriptorType = DescriptorType::SamplerBuffer;
-			}
-			else if (IsStorageBufferImage(type))
-			{
-				descriptorType = DescriptorType::ImageBuffer;
-			}
-			else
-			{
-				descriptorType = DescriptorType::SamplerImage2D;
-			}
-            if (descriptors.size() <= size_t(i))
-            {
-                descriptors.resize(i + 1);
-            }
-            descriptors[i] = Descriptor{
-                .handle  = 0,
-                .binding = (uint32_t)i,
-                .type    = descriptorType
-            };
-        }
+		const GLint location = glGetUniformLocation(handle, name);
+		if (location < 0)
+		{
+			continue;
+		}
 
-    }
+		GLint binding = 0;
+		glGetUniformiv(handle, location, &binding);
+		AddDescriptors(descriptors, uint32_t(binding), uint32_t(count), descriptorType);
+	}
+
+	GLint numUniformBlocks = 0;
+	glGetProgramiv(handle, GL_ACTIVE_UNIFORM_BLOCKS, &numUniformBlocks);
+	for (GLint i = 0; i < numUniformBlocks; i++)
+	{
+		GLint binding = 0;
+		glGetActiveUniformBlockiv(handle, GLuint(i), GL_UNIFORM_BLOCK_BINDING, &binding);
+		if (binding == PUSH_CONSTANT_LOCATION)
+		{
+			pushConstantIndex = uint32_t(binding);
+			continue;
+		}
+
+		AddDescriptors(descriptors, uint32_t(binding), 1, DescriptorType::UniformBuffer);
+	}
+
+	GLint numStorageBlocks = 0;
+	glGetProgramInterfaceiv(handle, GL_SHADER_STORAGE_BLOCK, GL_ACTIVE_RESOURCES, &numStorageBlocks);
+	for (GLint i = 0; i < numStorageBlocks; i++)
+	{
+		constexpr GLenum property = GL_BUFFER_BINDING;
+		GLint binding = 0;
+		glGetProgramResourceiv(handle, GL_SHADER_STORAGE_BLOCK, GLuint(i), 1, &property, 1, nullptr, &binding);
+		AddDescriptors(descriptors, uint32_t(binding), 1, DescriptorType::StorageBuffer);
+	}
 }
 
 }
