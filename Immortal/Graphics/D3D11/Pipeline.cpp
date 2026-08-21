@@ -207,6 +207,7 @@ ComputePipeline::ComputePipeline(Device *device, SuperShader *_shader) :
 		return;
 	}
 
+	pushConstants.resize(PipelineStage::MaxTypes);
 	Shader *shader = InterpretAs<Shader>(_shader);
 	MergeResourceTypes(shader);
 	if (shader->GetStage() != ShaderStage::Compute)
