@@ -169,6 +169,11 @@ public:
      * @brief Create a texture view over a mip/layer subresource range.
      * A zero mip or layer count selects all remaining subresources.
      */
+	virtual TextureView *CreateTextureView(Texture *texture, const TextureViewDescription &description)
+	{
+		return nullptr;
+	}
+
     virtual TextureView *CreateTextureView(
         Texture *texture,
         uint32_t baseMipLevel = 0,
@@ -176,7 +181,12 @@ public:
         uint32_t mipLevelCount = 0,
         uint32_t arrayLayerCount = 0)
     {
-        return nullptr;
+		return CreateTextureView(texture, TextureViewDescription{
+			.baseMipLevel = baseMipLevel,
+			.mipLevelCount = mipLevelCount,
+			.baseArrayLayer = baseArrayLayer,
+			.arrayLayerCount = arrayLayerCount,
+		});
     }
 
     /**

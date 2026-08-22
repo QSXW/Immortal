@@ -91,7 +91,7 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 	TextureView *view = InterpretAs<TextureView>(_view);
 	descriptors[slot].handle = *view;
 	descriptors[slot].binding = slot;
-	descriptors[slot].format = view->GetFormat();
+	descriptors[slot].format = view->GetNativeFormat();
 	descriptors[slot].layered = view->GetArrayLayerCount() > 1;
 	if (descriptors[slot].type == DescriptorType::None)
 	{

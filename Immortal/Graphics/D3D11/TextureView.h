@@ -23,6 +23,8 @@ public:
         uint32_t mipLevelCount,
         uint32_t arrayLayerCount);
 
+	TextureView(Device *device, Texture *texture, const TextureViewDescription &description);
+
     virtual ~TextureView() override = default;
 
     const Descriptor<SRV> &GetDescriptor() const

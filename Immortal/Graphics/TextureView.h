@@ -3,6 +3,7 @@
 #include "Core.h"
 #include "Shared/IObject.h"
 #include "Texture.h"
+#include "ViewDescription.h"
 
 namespace Immortal
 {
@@ -17,24 +18,39 @@ public:
         return texture.Get();
     }
 
+	const Format &GetFormat() const
+	{
+		return description.format;
+	}
+
     uint32_t GetBaseMipLevel() const
     {
-        return baseMipLevel;
+        return description.baseMipLevel;
     }
 
     uint32_t GetMipLevelCount() const
     {
-        return mipLevelCount;
+        return description.mipLevelCount;
     }
 
     uint32_t GetBaseArrayLayer() const
     {
-        return baseArrayLayer;
+        return description.baseArrayLayer;
     }
 
     uint32_t GetArrayLayerCount() const
     {
-        return arrayLayerCount;
+        return description.arrayLayerCount;
+	}
+
+	ViewUsage GetUsage() const
+	{
+		return description.usage;
+	}
+
+	const TextureViewDescription &GetDescription() const
+	{
+		return description;
     }
 
 protected:
@@ -44,13 +60,32 @@ protected:
         uint32_t baseArrayLayer,
         uint32_t mipLevelCount,
         uint32_t arrayLayerCount) :
-        texture{ texture },
-        baseMipLevel{ baseMipLevel },
-        mipLevelCount{ NormalizeCount(this->baseMipLevel, mipLevelCount, texture ? texture->GetMipLevels() : 0) },
-        baseArrayLayer{ baseArrayLayer },
-        arrayLayerCount{ NormalizeCount(this->baseArrayLayer, arrayLayerCount, texture ? texture->GetArrayLayers() : 0) }
-    {
+		TextureView{ texture, TextureViewDescription{
+			.baseMipLevel = baseMipLevel,
+			.mipLevelCount = mipLevelCount,
+			.baseArrayLayer = baseArrayLayer,
+			.arrayLayerCount = arrayLayerCount,
+		} }
+	{
 
+	}
+
+	TextureView(Texture *texture, const TextureViewDescription &description) :
+        texture{ texture },
+		description{ description }
+    {
+		if (texture && this->description.format == Format::None)
+		{
+			this->description.format = texture->GetFormat();
+		}
+		this->description.mipLevelCount = NormalizeCount(
+			this->description.baseMipLevel,
+			this->description.mipLevelCount,
+			texture ? texture->GetMipLevels() : 0);
+		this->description.arrayLayerCount = NormalizeCount(
+			this->description.baseArrayLayer,
+			this->description.arrayLayerCount,
+			texture ? texture->GetArrayLayers() : 0);
     }
 
 private:
@@ -68,13 +103,7 @@ private:
 protected:
     Ref<Texture> texture;
 
-    uint32_t baseMipLevel;
-
-    uint32_t mipLevelCount;
-
-    uint32_t baseArrayLayer;
-
-    uint32_t arrayLayerCount;
+	TextureViewDescription description;
 };
 
 using SuperTextureView = TextureView;

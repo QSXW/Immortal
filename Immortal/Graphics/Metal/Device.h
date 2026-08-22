@@ -66,6 +66,8 @@ public:
         uint32_t mipLevelCount = 0,
         uint32_t arrayLayerCount = 0) override;
 
+	virtual SuperTextureView *CreateTextureView(SuperTexture *texture, const TextureViewDescription &description) override;
+
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size) override;
 
     virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1) override;

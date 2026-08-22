@@ -19,9 +19,11 @@ public:
         uint32_t mipLevelCount,
         uint32_t arrayLayerCount);
 
+	TextureView(Texture *texture, const TextureViewDescription &description);
+
     virtual ~TextureView() override;
 
-    GL_FORMAT GetFormat() const
+	GL_FORMAT GetNativeFormat() const
     {
         return format;
     }

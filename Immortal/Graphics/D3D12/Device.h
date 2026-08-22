@@ -88,6 +88,8 @@ public:
         uint32_t mipLevelCount = 0,
         uint32_t arrayLayerCount = 0) override;
 
+	virtual SuperTextureView *CreateTextureView(SuperTexture *texture, const TextureViewDescription &description) override;
+
     virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 
     virtual SuperGPUEvent *CreateGPUEvent(const std::string &name) override;

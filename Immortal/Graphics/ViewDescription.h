@@ -34,4 +34,22 @@ struct BufferViewDescription
 	ViewUsage usage{ ViewUsage::Default };
 };
 
+struct TextureViewDescription
+{
+	// Format::None inherits the source texture format.
+	Format format{};
+
+	uint32_t baseMipLevel{};
+
+	// A zero count selects all remaining mip levels.
+	uint32_t mipLevelCount{};
+
+	uint32_t baseArrayLayer{};
+
+	// A zero count selects all remaining array layers.
+	uint32_t arrayLayerCount{};
+
+	ViewUsage usage{ ViewUsage::ShaderRead };
+};
+
 }

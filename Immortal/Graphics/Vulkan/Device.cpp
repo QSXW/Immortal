@@ -413,14 +413,17 @@ SuperTextureView *Device::CreateTextureView(
     uint32_t mipLevelCount,
     uint32_t arrayLayerCount)
 {
-    return new TextureView{
-        this,
-        InterpretAs<Texture>(_texture),
-        baseMipLevel,
-        baseArrayLayer,
-        mipLevelCount,
-        arrayLayerCount
-    };
+	return CreateTextureView(_texture, TextureViewDescription{
+		.baseMipLevel = baseMipLevel,
+		.mipLevelCount = mipLevelCount,
+		.baseArrayLayer = baseArrayLayer,
+		.arrayLayerCount = arrayLayerCount,
+	});
+}
+
+SuperTextureView *Device::CreateTextureView(SuperTexture *_texture, const TextureViewDescription &description)
+{
+	return new TextureView{ this, InterpretAs<Texture>(_texture), description };
 }
 
 SuperDescriptorSet *Device::CreateDescriptorSet(SuperPipeline *pipeline)

@@ -24,6 +24,8 @@ public:
         uint32_t mipLevelCount,
         uint32_t arrayLayerCount);
 
+	TextureView(Device *device, Texture *texture, const TextureViewDescription &description);
+
     virtual ~TextureView() override;
 
     D3D12_CPU_DESCRIPTOR_HANDLE GetDescriptor(D3D12_DESCRIPTOR_RANGE_TYPE type) const

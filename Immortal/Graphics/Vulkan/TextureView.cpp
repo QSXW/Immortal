@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Texture.h"
+#include "Shared/Log.h"
 
 namespace Immortal
 {
@@ -45,7 +46,18 @@ TextureView::TextureView(
     uint32_t baseArrayLayer,
     uint32_t mipLevelCount,
     uint32_t arrayLayerCount) :
-    SuperTextureView{ texture, baseMipLevel, baseArrayLayer, mipLevelCount, arrayLayerCount },
+	TextureView{ device, texture, TextureViewDescription{
+		.baseMipLevel = baseMipLevel,
+		.mipLevelCount = mipLevelCount,
+		.baseArrayLayer = baseArrayLayer,
+		.arrayLayerCount = arrayLayerCount,
+	} }
+{
+
+}
+
+TextureView::TextureView(Device *device, Texture *texture, const TextureViewDescription &description) :
+    SuperTextureView{ texture, description },
     Handle{},
     device{ device },
     storageHandle{}
@@ -60,6 +72,27 @@ TextureView::TextureView(
 	{
 		return;
 	}
+	if (GetUsage() == ViewUsage::None)
+	{
+		return;
+	}
+
+	const VkFormat viewFormat = GetFormat();
+	if (viewFormat != texture->GetFormat() && !(texture->GetFlags() & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))
+	{
+		LOG::ERR("Vulkan texture view format override requires a mutable-format image");
+		return;
+	}
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && !(texture->GetUsage() & VK_IMAGE_USAGE_SAMPLED_BIT))
+	{
+		LOG::ERR("Vulkan texture was not created for shader-readable views");
+		return;
+	}
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && !(texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT))
+	{
+		LOG::ERR("Vulkan texture was not created for shader-writable views");
+		return;
+	}
 
     VkImageViewCreateInfo createInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -67,7 +100,7 @@ TextureView::TextureView(
         .flags = {},
         .image = *texture,
         .viewType = GetViewType(texture, GetBaseArrayLayer(), GetArrayLayerCount()),
-        .format = texture->GetFormat(),
+		.format = viewFormat,
         .components = {
             VK_COMPONENT_SWIZZLE_R,
             VK_COMPONENT_SWIZZLE_G,
@@ -82,9 +115,12 @@ TextureView::TextureView(
             .layerCount = GetArrayLayerCount(),
         },
     };
-    Check(device->Create(&createInfo, &handle));
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
+	{
+		Check(device->Create(&createInfo, &handle));
+	}
 
-    if (texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite))
     {
         VkImageViewCreateInfo storageCreateInfo = createInfo;
         storageCreateInfo.viewType = GetStorageViewType(texture, GetArrayLayerCount());

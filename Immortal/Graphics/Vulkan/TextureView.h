@@ -22,6 +22,8 @@ public:
         uint32_t mipLevelCount,
         uint32_t arrayLayerCount);
 
+	TextureView(Device *device, Texture *texture, const TextureViewDescription &description);
+
     virtual ~TextureView() override;
 
     VkDescriptorImageInfo GetDescriptorInfo(VkDescriptorType descriptorType) const;

@@ -20,9 +20,20 @@ TextureView::TextureView(
     uint32_t baseArrayLayer,
     uint32_t mipLevelCount,
     uint32_t arrayLayerCount) :
-    SuperTextureView{ texture, baseMipLevel, baseArrayLayer, mipLevelCount, arrayLayerCount },
+	TextureView{ texture, TextureViewDescription{
+		.baseMipLevel = baseMipLevel,
+		.mipLevelCount = mipLevelCount,
+		.baseArrayLayer = baseArrayLayer,
+		.arrayLayerCount = arrayLayerCount,
+	} }
+{
+
+}
+
+TextureView::TextureView(Texture *texture, const TextureViewDescription &description) :
+    SuperTextureView{ texture, description },
     Handle{},
-    format{ texture ? texture->GetFormat() : GL_FORMAT_INVALID }
+	format{ texture ? GL_FORMAT(GetFormat()) : GL_FORMAT_INVALID }
 {
     SLASSERT(texture && "A texture view requires a valid texture");
     if (!texture)
@@ -31,6 +42,10 @@ TextureView::TextureView(
     }
 	SLASSERT(GetMipLevelCount() && GetArrayLayerCount() && "A texture view requires a non-empty subresource range");
 	if (!GetMipLevelCount() || !GetArrayLayerCount())
+	{
+		return;
+	}
+	if (GetUsage() == ViewUsage::None)
 	{
 		return;
 	}

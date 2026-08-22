@@ -45,7 +45,7 @@ Texture::Texture(Device *device, Format format, uint32_t width, uint32_t height,
 
     MTL::ResourceOptions resourceOptions = MTL::ResourceStorageModePrivate;
 
-    MTL::TextureUsage usage = MTL::TextureUsageShaderRead;
+    MTL::TextureUsage usage = MTL::TextureUsageShaderRead | MTL::TextureUsagePixelFormatView;
     if (type & TextureType::Storage)
     {
         usage |= MTL::TextureUsageShaderWrite;

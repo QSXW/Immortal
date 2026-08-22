@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Texture.h"
+#include "Shared/Log.h"
 
 namespace Immortal
 {
@@ -26,6 +27,19 @@ static DXGI_FORMAT GetShaderResourceFormat(DXGI_FORMAT format)
     }
 }
 
+static bool IsTypeless(DXGI_FORMAT format)
+{
+	switch (format)
+	{
+	case DXGI_FORMAT_R32_TYPELESS:
+	case DXGI_FORMAT_R24G8_TYPELESS:
+	case DXGI_FORMAT_R16_TYPELESS:
+		return true;
+	default:
+		return false;
+	}
+}
+
 TextureView::TextureView(
     Device *device,
     Texture *texture,
@@ -33,7 +47,18 @@ TextureView::TextureView(
     uint32_t baseArrayLayer,
     uint32_t mipLevelCount,
     uint32_t arrayLayerCount) :
-    SuperTextureView{ texture, baseMipLevel, baseArrayLayer, mipLevelCount, arrayLayerCount },
+	TextureView{ device, texture, TextureViewDescription{
+		.baseMipLevel = baseMipLevel,
+		.mipLevelCount = mipLevelCount,
+		.baseArrayLayer = baseArrayLayer,
+		.arrayLayerCount = arrayLayerCount,
+	} }
+{
+
+}
+
+TextureView::TextureView(Device *device, Texture *texture, const TextureViewDescription &description) :
+    SuperTextureView{ texture, description },
     NonDispatchableHandle{ device },
     descriptor{},
     uav{}
@@ -56,11 +81,17 @@ TextureView::TextureView(
     const uint32_t mipCount = GetMipLevelCount();
     const uint32_t firstLayer = GetBaseArrayLayer();
     const uint32_t layerCount = GetArrayLayerCount();
+	const DXGI_FORMAT srvFormat = GetShaderResourceFormat(GetFormat());
+	if (srvFormat != textureDesc.Format && !IsTypeless(textureDesc.Format))
+	{
+		LOG::ERR("D3D11 texture view format is incompatible with a non-typeless resource");
+		return;
+	}
 
-    if (textureDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE)
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && (textureDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE))
     {
         D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{
-            .Format = GetShaderResourceFormat(textureDesc.Format),
+			.Format = srvFormat,
             .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
             .Texture2D = {
                 .MostDetailedMip = mip,
@@ -85,13 +116,26 @@ TextureView::TextureView(
                 viewDesc.Texture2DMS = {};
             }
         }
-        else if ((textureDesc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) && layerCount == 6 && firstLayer == 0)
+		else if ((textureDesc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) && layerCount % 6 == 0 && firstLayer % 6 == 0)
         {
-            viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
-            viewDesc.TextureCube = {
-                .MostDetailedMip = mip,
-                .MipLevels = mipCount,
-            };
+			if (textureDesc.ArraySize == 6 && firstLayer == 0)
+			{
+				viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+				viewDesc.TextureCube = {
+					.MostDetailedMip = mip,
+					.MipLevels = mipCount,
+				};
+			}
+			else
+			{
+				viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
+				viewDesc.TextureCubeArray = {
+					.MostDetailedMip = mip,
+					.MipLevels = mipCount,
+					.First2DArrayFace = firstLayer,
+					.NumCubes = layerCount / 6,
+				};
+			}
         }
         else if (arrayTexture)
         {
@@ -107,10 +151,12 @@ TextureView::TextureView(
         Check(device->CreateShaderResourceView(texture->Handle(), &viewDesc, descriptor.AddressOf()));
     }
 
-    if (textureDesc.SampleDesc.Count == 1 && (textureDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) &&
+		textureDesc.SampleDesc.Count == 1 &&
+		(textureDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
     {
         D3D11_UNORDERED_ACCESS_VIEW_DESC viewDesc{
-            .Format = textureDesc.Format,
+			.Format = GetFormat(),
             .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
             .Texture2D = {
                 .MipSlice = mip,

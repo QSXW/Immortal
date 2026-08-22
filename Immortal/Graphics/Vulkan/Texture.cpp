@@ -89,7 +89,8 @@ void Texture::Construct(Device *device, VkFormat format, uint32_t width, uint32_
     VkImageCreateInfo imageCreateInfo{
         .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext         = nullptr,
-	    .flags         = arrayLayers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : VkImageCreateFlags{},
+	    .flags         = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT |
+	                     (arrayLayers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : VkImageCreateFlags{}),
         .imageType     = VK_IMAGE_TYPE_2D,
         .format        = format,
         .extent        = { width, height, 1 },

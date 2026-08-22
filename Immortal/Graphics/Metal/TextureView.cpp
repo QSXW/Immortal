@@ -23,7 +23,18 @@ TextureView::TextureView(
     uint32_t baseArrayLayer,
     uint32_t mipLevelCount,
     uint32_t arrayLayerCount) :
-    SuperTextureView{ texture, baseMipLevel, baseArrayLayer, mipLevelCount, arrayLayerCount },
+	TextureView{ texture, TextureViewDescription{
+		.baseMipLevel = baseMipLevel,
+		.mipLevelCount = mipLevelCount,
+		.baseArrayLayer = baseArrayLayer,
+		.arrayLayerCount = arrayLayerCount,
+	} }
+{
+
+}
+
+TextureView::TextureView(Texture *texture, const TextureViewDescription &description) :
+	SuperTextureView{ texture, description },
     Handle<MTL::Texture>{}
 {
     SLASSERT(texture && "A texture view requires a valid texture");
@@ -36,9 +47,33 @@ TextureView::TextureView(
 	{
 		return;
 	}
+	if (GetUsage() == ViewUsage::None)
+	{
+		return;
+	}
+
+	const MTL::TextureUsage sourceUsage = texture->GetHandle()->usage();
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && !(sourceUsage & MTL::TextureUsageShaderRead))
+	{
+		LOG::ERR("Metal texture was not created for shader-readable views");
+		return;
+	}
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && !(sourceUsage & MTL::TextureUsageShaderWrite))
+	{
+		LOG::ERR("Metal texture was not created for shader-writable views");
+		return;
+	}
+
+	const MTL::PixelFormat sourceFormat = texture->GetHandle()->pixelFormat();
+	const MTL::PixelFormat viewFormat = GetFormat() == Format::None ? sourceFormat : MTL::PixelFormat(GetFormat());
+	if (viewFormat != sourceFormat && !(sourceUsage & MTL::TextureUsagePixelFormatView))
+	{
+		LOG::ERR("Metal texture view format override requires pixel-format-view usage");
+		return;
+	}
 
     handle = texture->GetHandle()->newTextureView(
-        texture->GetHandle()->pixelFormat(),
+		viewFormat,
         GetViewType(texture, GetBaseArrayLayer(), GetArrayLayerCount()),
         NS::Range{ GetBaseMipLevel(), GetMipLevelCount() },
         NS::Range{ GetBaseArrayLayer(), GetArrayLayerCount() });
