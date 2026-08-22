@@ -61,7 +61,7 @@ Buffer::Buffer(Device *device) :
 }
 
 Buffer::Buffer(Device *device, Type type, size_t size, MemoryType memoryType, uint32_t byteStride) :
-    Super{ type, size },
+    Super{ type, size, memoryType },
     device{ device },
     memory{VK_NULL_HANDLE},
     descriptor{},
@@ -143,15 +143,34 @@ void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
 
 void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 {
+	*ppData = nullptr;
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local Vulkan buffer");
+		return;
+	}
+	if (offset > GetSize() || size > GetSize() - offset)
+	{
+		LOG::ERR("Vulkan buffer map range exceeds the allocation");
+		return;
+	}
 	if (!mappedData && !persistent)
 	{
-		vmaMapMemory(device->MemoryAllocator(), memory, (void **) &mappedData);
+		Check(vmaMapMemory(device->MemoryAllocator(), memory, (void **) &mappedData));
 	}
-	*ppData = (uint8_t *)mappedData + offset;
+	if (mappedData)
+	{
+		*ppData = mappedData + offset;
+	}
 }
 
 void Buffer::Map()
 {
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local Vulkan buffer");
+		return;
+	}
     if (!mappedData && !persistent)
     {
         device->MapMemory(memory, (void **)&mappedData);

@@ -56,8 +56,12 @@ public:
 		Super::Swap(other);
 		NonDispatchableHandle::Swap(other);
 		std::swap(handle,     other.handle    );
+		std::swap(mappingBuffer, other.mappingBuffer);
 		std::swap(descriptor, other.descriptor);
 		std::swap(mapFlags,   other.mapFlags  );
+		std::swap(copyOnMap, other.copyOnMap);
+		std::swap(copyOnUnmap, other.copyOnUnmap);
+		std::swap(mapped, other.mapped);
     }
 
 protected:
@@ -66,7 +70,15 @@ protected:
 protected:
     Descriptor<SRV> descriptor;
 
+	ComPtr<ID3D11Buffer> mappingBuffer;
+
     uint32_t mapFlags;
+
+	bool copyOnMap;
+
+	bool copyOnUnmap;
+
+	bool mapped;
 };
 
 }

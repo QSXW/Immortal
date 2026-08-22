@@ -319,6 +319,17 @@ void CommandBuffer::MemoryCopy(SuperBuffer *_buffer, uint32_t size, const void *
 {
 	Buffer *buffer = InterpretAs<Buffer>(_buffer);
 	Submit([=, this] {
+		if (buffer->GetMemoryType() == MemoryType::Host)
+		{
+			void *mapped = nullptr;
+			buffer->Map(&mapped, size, offset);
+			if (mapped)
+			{
+				memcpy(mapped, data, size);
+				buffer->Unmap();
+			}
+			return;
+		}
 		D3D11_BOX box = {
 			.left   = offset,
 			.top    = 0,

@@ -146,14 +146,13 @@ SuperTextureView *Device::CreateTextureView(SuperTexture *_texture, const Textur
 
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 {
-	return new Buffer{ this, type, size, nullptr };
+	return new Buffer{ this, type, size, nullptr, MemoryType::Host };
 }
 
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride)
 {
-    (void)memoryType;
     (void)byteStride;
-	return new Buffer{ this, type, size, nullptr };
+	return new Buffer{ this, type, size, nullptr, memoryType };
 }
 
 SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)

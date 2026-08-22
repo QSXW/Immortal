@@ -15,17 +15,17 @@ public:
     using BindPointType = uint32_t;
 
 public:
-    Buffer(uint64_t size, Type type);
+    Buffer(uint64_t size, Type type, MemoryType memoryType = MemoryType::Host);
 
-    Buffer(uint64_t size, const void *data, Type type);
+    Buffer(uint64_t size, const void *data, Type type, MemoryType memoryType = MemoryType::Device);
 
     virtual ~Buffer() override;
 
     virtual Anonymous GetBackendHandle() const override;
 
-    virtual void Map(void **ppData, size_t size, uint64_t offset);
+    virtual void Map(void **ppData, size_t size, uint64_t offset) override;
 
-	virtual void Unmap();
+	virtual void Unmap() override;
 
 public:
     void Update(uint64_t size, const void *data, uint64_t offset = 0);
@@ -56,7 +56,7 @@ protected:
 
     std::vector<uint8_t> memory;
 
-    uint32_t access;
+	bool mapped;
 };
 
 }

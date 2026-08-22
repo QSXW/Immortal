@@ -139,14 +139,13 @@ SuperComputePipeline *Device::CreateComputePipeline(SuperShader *shader)
 
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 {
-	return new Buffer{ size, type };
+	return new Buffer{ size, type, MemoryType::Host };
 }
 
 SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride)
 {
-	(void)memoryType;
 	(void)byteStride;
-	return new Buffer{ size, type };
+	return new Buffer{ size, type, memoryType };
 }
 
 SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)

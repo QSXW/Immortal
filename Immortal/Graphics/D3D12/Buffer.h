@@ -78,6 +78,11 @@ public:
     template <class T>
 	HRESULT Map(T **data)
 	{
+		if (GetMemoryType() == MemoryType::Device)
+		{
+			*data = nullptr;
+			return E_ACCESSDENIED;
+		}
 		D3D12_RANGE range{ 0, GetSize() };
 		return resource->Map(0, &range, (void **)data);
 	}

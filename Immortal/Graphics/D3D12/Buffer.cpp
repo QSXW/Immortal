@@ -15,7 +15,7 @@ Buffer::Buffer() :
 }
 
 Buffer::Buffer(Device *device, Type type, size_t size, MemoryType memoryType, uint32_t byteStride) :
-    Super{ type, size },
+    Super{ type, size, memoryType },
     NonDispatchableHandle{ device },
     descriptorHeap{}
 {
@@ -184,6 +184,16 @@ GpuVirtualAddress Buffer::GetGpuVirtualAddress()
 void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 {
 	*ppData = nullptr;
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local D3D12 buffer");
+		return;
+	}
+	if (offset > GetSize() || size > GetSize() - offset)
+	{
+		LOG::ERR("D3D12 buffer map range exceeds the allocation");
+		return;
+	}
     D3D12_RANGE range = {
         .Begin = offset,
         .End   = offset + size
@@ -194,7 +204,10 @@ void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 
 void Buffer::Unmap()
 {
-	resource->Unmap(0, nullptr);
+	if (GetMemoryType() == MemoryType::Host)
+	{
+		resource->Unmap(0, nullptr);
+	}
 }
 
 void Buffer::SetName(const char *name)
