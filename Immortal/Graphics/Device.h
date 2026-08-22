@@ -117,7 +117,7 @@ public:
 	 * @brief Create a compute pipeline
      * @param shader The shader that is loaded into the compute pipeline
 	 */
-    virtual ComputePipeline *CreateComputePipeline(Shader *shader) { return nullptr; }
+    virtual ComputePipeline *CreateComputePipeline(Shader *shader) = 0;
 
     /**
      * @brief Create a buffer
@@ -142,15 +142,9 @@ public:
         return CreateBuffer(type, size, memoryType, Format{ format });
     }
 
-	virtual Buffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1)
-	{
-		return nullptr;
-	}
+	virtual Buffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1) = 0;
 
-	virtual BufferView *CreateBufferView(Buffer *buffer, const BufferViewDescription &description)
-	{
-		return nullptr;
-	}
+	virtual BufferView *CreateBufferView(Buffer *buffer, const BufferViewDescription &description) = 0;
 
 	virtual BufferView *CreateBufferView(Buffer *buffer, Format format, uint32_t byteStride)
 	{
@@ -169,10 +163,7 @@ public:
      * @brief Create a texture view over a mip/layer subresource range.
      * A zero mip or layer count selects all remaining subresources.
      */
-	virtual TextureView *CreateTextureView(Texture *texture, const TextureViewDescription &description)
-	{
-		return nullptr;
-	}
+	virtual TextureView *CreateTextureView(Texture *texture, const TextureViewDescription &description) = 0;
 
     virtual TextureView *CreateTextureView(
         Texture *texture,
