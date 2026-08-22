@@ -26,24 +26,23 @@ inline void SetTemplate(uint32_t slot, S *s, std::vector<M> &data)
 template <class T, class M>
 void SetResource(MTL::RenderCommandEncoder *renderCommandEncoder, const std::vector<M> &data)
 {
-	for (size_t i = 0, j = 0; i < data.size(); i++)
+	for (size_t i = 0; i < data.size(); i++)
 	{
 		if (data[i])
 		{
 			if constexpr (std::is_same_v<T, Texture>)
 			{
-				renderCommandEncoder->setFragmentTexture(data[i], j);
+				renderCommandEncoder->setFragmentTexture(data[i], i);
 			}
 			else if constexpr (std::is_same_v<T, Sampler>)
 			{
-				renderCommandEncoder->setFragmentSamplerState(data[i], j);
+				renderCommandEncoder->setFragmentSamplerState(data[i], i);
 			}
 			else if constexpr (std::is_same_v<T, Buffer>)
 			{
-				renderCommandEncoder->setVertexBuffer(data[i].handle, data[i].offset, j);
-				renderCommandEncoder->setFragmentBuffer(data[i].handle, data[i].offset, j);
+				renderCommandEncoder->setVertexBuffer(data[i].handle, data[i].offset, i);
+				renderCommandEncoder->setFragmentBuffer(data[i].handle, data[i].offset, i);
 			}
-			j++;
 		}
 	}
 }
@@ -51,23 +50,22 @@ void SetResource(MTL::RenderCommandEncoder *renderCommandEncoder, const std::vec
 template <class T, class M>
 void SetResource(MTL::ComputeCommandEncoder *computeCommandEncoder, const std::vector<M> &data)
 {
-	for (size_t i = 0, j = 0; i < data.size(); i++)
+	for (size_t i = 0; i < data.size(); i++)
 	{
 		if (data[i])
 		{
 			if constexpr (std::is_same_v<T, Texture>)
 			{
-				computeCommandEncoder->setTexture(data[i], j);
+				computeCommandEncoder->setTexture(data[i], i);
 			}
 			else if constexpr (std::is_same_v<T, Sampler>)
 			{
-				computeCommandEncoder->setSamplerState(data[i], j);
+				computeCommandEncoder->setSamplerState(data[i], i);
 			}
 			else if constexpr (std::is_same_v<T, Buffer>)
 			{
-				computeCommandEncoder->setBuffer(data[i].handle, data[i].offset, j);
+				computeCommandEncoder->setBuffer(data[i].handle, data[i].offset, i);
 			}
-			j++;
 		}
 	}
 }
