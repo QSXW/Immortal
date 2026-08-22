@@ -9,6 +9,21 @@ namespace Immortal
 namespace D3D12
 {
 
+static DXGI_FORMAT GetDepthResourceFormat(DXGI_FORMAT format)
+{
+	switch (format)
+	{
+	case DXGI_FORMAT_D32_FLOAT:
+		return DXGI_FORMAT_R32_TYPELESS;
+	case DXGI_FORMAT_D24_UNORM_S8_UINT:
+		return DXGI_FORMAT_R24G8_TYPELESS;
+	case DXGI_FORMAT_D16_UNORM:
+		return DXGI_FORMAT_R16_TYPELESS;
+	default:
+		return format;
+	}
+}
+
 Texture::Texture(Device *device, Format _format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type, uint32_t sampleCount, const ClearValue *pOptimizedClearValue) :
     Super{},
     NonDispatchableHandle{ device },
@@ -83,6 +98,7 @@ void Texture::Construct(Format _format, uint32_t width, uint32_t height, uint16_
 		flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     }
 
+	const bool depthStencil = type & TextureType::DepthStencilAttachment;
     D3D12_RESOURCE_DESC resourceDesc = {
         .Dimension          = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         .Alignment          = 0,
@@ -90,7 +106,7 @@ void Texture::Construct(Format _format, uint32_t width, uint32_t height, uint16_
         .Height             = height,
         .DepthOrArraySize   = arrayLayers,
         .MipLevels          = mipLevels,
-        .Format             = format,
+		.Format             = depthStencil ? GetDepthResourceFormat(format) : format,
         .SampleDesc         = { .Count = sampleCount, .Quality = 0 },
         .Layout             = D3D12_TEXTURE_LAYOUT_UNKNOWN,
         .Flags              = flags,
@@ -99,7 +115,7 @@ void Texture::Construct(Format _format, uint32_t width, uint32_t height, uint16_
     if (sampleCount > 1)
     {
 		D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS qualityLevels = {
-			.Format           = resourceDesc.Format,
+			.Format           = format,
 			.SampleCount      = resourceDesc.SampleDesc.Count,
 		    .Flags            = D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE,
 		    .NumQualityLevels = 0,

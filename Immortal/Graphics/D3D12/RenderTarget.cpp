@@ -139,6 +139,7 @@ void RenderTarget::SetDepthAttachment(Ref<Texture> &texture)
 	depthDescriptor = device->AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, &depthViewDescriptorHeap, 1);
 
 	D3D12_DEPTH_STENCIL_VIEW_DESC desc{};
+	desc.Format = texture->GetFormat();
 	desc.Flags = D3D12_DSV_FLAG_NONE;
 	desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
 	desc.Texture2D     = { .MipSlice = 0 };
