@@ -53,6 +53,7 @@ public:
 
     void Swap(Buffer &other)
     {
+		Super::Swap(other);
 		NonDispatchableHandle::Swap(other);
 		std::swap(handle,     other.handle    );
 		std::swap(descriptor, other.descriptor);

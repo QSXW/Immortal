@@ -86,6 +86,7 @@ public:
 
     void Swap(Buffer &other)
     {
+		Super::Swap(other);
 		Handle::Swap(other);
 		std::swap(device,     other.device    );
 		std::swap(memory,     other.memory    );

@@ -33,6 +33,7 @@ public:
 public:
     void Swap(Buffer &other)
     {
+		Super::Swap(other);
         Handle::Swap(other);
         std::swap(mappedSize, other.mappedSize);
     }

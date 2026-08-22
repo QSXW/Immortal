@@ -53,6 +53,12 @@ public:
 	void SetDebugName(const char *name);
 
 protected:
+	void Swap(Buffer &other)
+	{
+		std::swap(_size, other._size);
+		std::swap(_type, other._type);
+	}
+
 	size_t _size;
 
 	BufferType _type;
