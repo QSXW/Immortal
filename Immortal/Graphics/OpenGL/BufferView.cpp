@@ -46,7 +46,9 @@ BufferView::BufferView(Buffer *buffer, const BufferViewDescription &description)
 		if (GetOffset() % uint64_t(offsetAlignment) != 0)
 		{
 			bufferHandle = 0;
+			return;
 		}
+		AddSupportedUsage(GetUsage());
 		return;
 	}
 
@@ -67,6 +69,10 @@ BufferView::BufferView(Buffer *buffer, const BufferViewDescription &description)
 
     glCreateTextures(GL_TEXTURE_BUFFER, 1, &textureHandle);
     glTextureBufferRange(textureHandle, nativeFormat, bufferHandle, GLintptr(GetOffset()), GLsizeiptr(GetSize()));
+	if (textureHandle)
+	{
+		AddSupportedUsage(GetUsage());
+	}
 }
 
 BufferView::~BufferView()

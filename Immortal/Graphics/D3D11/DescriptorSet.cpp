@@ -48,7 +48,14 @@ static bool IsUnorderedAccess(D3D_SHADER_INPUT_TYPE type)
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 {
 	BufferView *view = InterpretAs<BufferView>(_view);
-	if (IsUnorderedAccess(pipeline->GetResourceType(slot)))
+	const bool unorderedAccess = IsUnorderedAccess(pipeline->GetResourceType(slot));
+	const ViewUsage requiredUsage = unorderedAccess ? ViewUsage::ShaderWrite : ViewUsage::ShaderRead;
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("D3D11 buffer view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
+	if (unorderedAccess)
 	{
 		shaderResourceViewTable.erase(slot);
 		unorderedAccessViewTable[slot] = view->GetUAV();
@@ -78,7 +85,14 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 {
 	TextureView *view = InterpretAs<TextureView>(_view);
-	if (IsUnorderedAccess(pipeline->GetResourceType(slot)))
+	const bool unorderedAccess = IsUnorderedAccess(pipeline->GetResourceType(slot));
+	const ViewUsage requiredUsage = unorderedAccess ? ViewUsage::ShaderWrite : ViewUsage::ShaderRead;
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("D3D11 texture view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
+	if (unorderedAccess)
 	{
 		shaderResourceViewTable.erase(slot);
 		unorderedAccessViewTable[slot] = view->GetUAV();

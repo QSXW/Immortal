@@ -28,14 +28,50 @@ public:
 
     virtual ~TextureView() override;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		D3D12_CPU_DESCRIPTOR_HANDLE nativeHandle{};
+		if (usage == ViewUsage::ShaderRead)
+		{
+			nativeHandle = GetShaderResourceView();
+		}
+		else if (usage == ViewUsage::ShaderWrite)
+		{
+			nativeHandle = GetUnorderedAccessView();
+		}
+		return reinterpret_cast<Anonymous>(nativeHandle.ptr);
+	}
+
     D3D12_CPU_DESCRIPTOR_HANDLE GetDescriptor(D3D12_DESCRIPTOR_RANGE_TYPE type) const
     {
-        if (type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV || type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+		if (type == D3D12_DESCRIPTOR_RANGE_TYPE_SRV)
         {
-            return descriptor[type];
+			return GetShaderResourceView();
         }
+		if (type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV)
+		{
+			return GetUnorderedAccessView();
+		}
         return {};
     }
+
+	D3D12_CPU_DESCRIPTOR_HANDLE GetShaderResourceView() const
+	{
+		if (Supports(ViewUsage::ShaderRead))
+		{
+			return descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_SRV];
+		}
+		return {};
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE GetUnorderedAccessView() const
+	{
+		if (Supports(ViewUsage::ShaderWrite))
+		{
+			return descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_UAV];
+		}
+		return {};
+	}
 
 private:
     Descriptor descriptor;

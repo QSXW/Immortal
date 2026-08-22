@@ -161,6 +161,7 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
 	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
 	{
 		device->CreateShaderResourceView(*texture, &srvDesc, descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_SRV]);
+		AddSupportedUsage(ViewUsage::ShaderRead);
 	}
 
 	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) &&
@@ -186,6 +187,7 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
             };
         }
         device->CreateUnorderedAccessView(*texture, nullptr, &uavDesc, descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_UAV]);
+		AddSupportedUsage(ViewUsage::ShaderWrite);
     }
 }
 

@@ -26,6 +26,23 @@ public:
 
     virtual ~TextureView() override;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		const VkImageView nativeHandle = usage == ViewUsage::ShaderRead ? GetSampledImageView() :
+		                                 usage == ViewUsage::ShaderWrite ? GetStorageImageView() : VK_NULL_HANDLE;
+		return ToAnonymousHandle(nativeHandle);
+	}
+
+	VkImageView GetSampledImageView() const
+	{
+		return Supports(ViewUsage::ShaderRead) ? handle : VK_NULL_HANDLE;
+	}
+
+	VkImageView GetStorageImageView() const
+	{
+		return Supports(ViewUsage::ShaderWrite) ? storageHandle : VK_NULL_HANDLE;
+	}
+
     VkDescriptorImageInfo GetDescriptorInfo(VkDescriptorType descriptorType) const;
 
 private:

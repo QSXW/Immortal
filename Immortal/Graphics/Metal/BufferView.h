@@ -18,14 +18,23 @@ public:
 
     virtual ~BufferView() override;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		if (!Supports(usage))
+		{
+			return nullptr;
+		}
+		return IsTexelView() ? static_cast<Anonymous>(textureHandle) : static_cast<Anonymous>(bufferHandle);
+	}
+
     MTL::Buffer *GetBufferHandle() const
     {
-        return bufferHandle;
+		return IsValid() ? bufferHandle : nullptr;
     }
 
     MTL::Texture *GetTextureHandle() const
     {
-        return textureHandle;
+		return IsValid() ? textureHandle : nullptr;
     }
 
     bool IsTexelView() const

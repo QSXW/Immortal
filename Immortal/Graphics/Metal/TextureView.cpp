@@ -53,14 +53,25 @@ TextureView::TextureView(Texture *texture, const TextureViewDescription &descrip
 	}
 
 	const MTL::TextureUsage sourceUsage = texture->GetHandle()->usage();
-	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && !(sourceUsage & MTL::TextureUsageShaderRead))
+	ViewUsage supportedUsage = ViewUsage::None;
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && (sourceUsage & MTL::TextureUsageShaderRead))
+	{
+		supportedUsage |= ViewUsage::ShaderRead;
+	}
+	else if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
 	{
 		LOG::ERR("Metal texture was not created for shader-readable views");
-		return;
 	}
-	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && !(sourceUsage & MTL::TextureUsageShaderWrite))
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && (sourceUsage & MTL::TextureUsageShaderWrite))
+	{
+		supportedUsage |= ViewUsage::ShaderWrite;
+	}
+	else if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite))
 	{
 		LOG::ERR("Metal texture was not created for shader-writable views");
+	}
+	if (supportedUsage == ViewUsage::None)
+	{
 		return;
 	}
 
@@ -78,6 +89,10 @@ TextureView::TextureView(Texture *texture, const TextureViewDescription &descrip
         NS::Range{ GetBaseMipLevel(), GetMipLevelCount() },
         NS::Range{ GetBaseArrayLayer(), GetArrayLayerCount() });
     SLASSERT(handle && "Failed to create a Metal texture view");
+	if (handle)
+	{
+		AddSupportedUsage(supportedUsage);
+	}
 }
 
 }

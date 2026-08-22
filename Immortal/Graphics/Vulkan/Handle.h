@@ -1,11 +1,25 @@
 #pragma once
 
 #include "Common.h"
+#include <type_traits>
 
 namespace Immortal
 {
 namespace Vulkan
 {
+
+template <class T>
+Anonymous ToAnonymousHandle(T nativeHandle)
+{
+	if constexpr (std::is_pointer_v<T>)
+	{
+		return static_cast<Anonymous>(nativeHandle);
+	}
+	else
+	{
+		return reinterpret_cast<Anonymous>(static_cast<uintptr_t>(nativeHandle));
+	}
+}
 
 template <class T>
 class Handle

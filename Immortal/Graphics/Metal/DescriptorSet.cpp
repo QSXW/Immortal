@@ -99,6 +99,11 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 {
 	BufferView *view = InterpretAs<BufferView>(_view);
+	if (!view || !view->IsValid())
+	{
+		LOG::ERR("Cannot bind an invalid Metal buffer view at slot {}", slot);
+		return;
+	}
 	if (view->IsTexelView())
 	{
 		if (slot >= textures.size())
@@ -136,6 +141,11 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 {
 	TextureView *view = InterpretAs<TextureView>(_view);
+	if (!view || !view->IsValid())
+	{
+		LOG::ERR("Cannot bind an invalid Metal texture view at slot {}", slot);
+		return;
+	}
 	if (slot >= textures.size())
 	{
 		textures.resize(slot + 1);

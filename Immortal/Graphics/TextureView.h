@@ -13,6 +13,8 @@ class IMMORTAL_API TextureView : public IObject
 public:
     virtual ~TextureView() = default;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const = 0;
+
     Texture *GetTexture() const
     {
         return texture.Get();
@@ -48,6 +50,21 @@ public:
 		return description.usage;
 	}
 
+	ViewUsage GetSupportedUsage() const
+	{
+		return supportedUsage;
+	}
+
+	bool Supports(ViewUsage usage) const
+	{
+		return SupportsViewUsage(supportedUsage, usage);
+	}
+
+	bool IsValid() const
+	{
+		return supportedUsage != ViewUsage::None;
+	}
+
 	const TextureViewDescription &GetDescription() const
 	{
 		return description;
@@ -72,7 +89,8 @@ protected:
 
 	TextureView(Texture *texture, const TextureViewDescription &description) :
         texture{ texture },
-		description{ description }
+		description{ description },
+		supportedUsage{}
     {
 		if (texture && this->description.format == Format::None)
 		{
@@ -87,6 +105,11 @@ protected:
 			this->description.arrayLayerCount,
 			texture ? texture->GetArrayLayers() : 0);
     }
+
+	void AddSupportedUsage(ViewUsage usage)
+	{
+		supportedUsage |= usage;
+	}
 
 private:
     static uint32_t NormalizeCount(uint32_t base, uint32_t count, uint32_t total)
@@ -104,6 +127,8 @@ protected:
     Ref<Texture> texture;
 
 	TextureViewDescription description;
+
+	ViewUsage supportedUsage;
 };
 
 using SuperTextureView = TextureView;

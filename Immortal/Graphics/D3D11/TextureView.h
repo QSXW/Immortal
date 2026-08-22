@@ -27,6 +27,29 @@ public:
 
     virtual ~TextureView() override = default;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		if (usage == ViewUsage::ShaderRead && Supports(usage))
+		{
+			return descriptor.Handle();
+		}
+		if (usage == ViewUsage::ShaderWrite && Supports(usage))
+		{
+			return uav.Handle();
+		}
+		return nullptr;
+	}
+
+	SRV *GetShaderResourceView() const
+	{
+		return descriptor.Handle();
+	}
+
+	UAV *GetUnorderedAccessView() const
+	{
+		return uav.Handle();
+	}
+
     const Descriptor<SRV> &GetDescriptor() const
     {
         return descriptor;

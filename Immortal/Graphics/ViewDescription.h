@@ -20,6 +20,12 @@ constexpr bool HasViewUsage(ViewUsage usage, ViewUsage required)
 	return (uint32_t(usage) & uint32_t(required)) != 0;
 }
 
+constexpr bool SupportsViewUsage(ViewUsage available, ViewUsage required)
+{
+	return required != ViewUsage::None &&
+	       (uint32_t(available) & uint32_t(required)) == uint32_t(required);
+}
+
 struct BufferViewDescription
 {
 	Format format{};

@@ -59,6 +59,7 @@ BufferView::BufferView(Device *device, Buffer *buffer, const BufferViewDescripti
             },
         };
         Check(device->CreateShaderResourceView(buffer->Handle(), &viewDesc, descriptor.AddressOf()));
+		AddSupportedUsage(ViewUsage::ShaderRead);
     }
 
     if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && (bufferDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
@@ -73,6 +74,7 @@ BufferView::BufferView(Device *device, Buffer *buffer, const BufferViewDescripti
             },
         };
         Check(device->CreateUnorderedAccessView(buffer->Handle(), &viewDesc, uav.AddressOf()));
+		AddSupportedUsage(ViewUsage::ShaderWrite);
     }
 }
 

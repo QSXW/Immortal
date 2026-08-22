@@ -149,6 +149,7 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
         }
 
         Check(device->CreateShaderResourceView(texture->Handle(), &viewDesc, descriptor.AddressOf()));
+		AddSupportedUsage(ViewUsage::ShaderRead);
     }
 
 	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) &&
@@ -172,6 +173,7 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
             };
         }
         Check(device->CreateUnorderedAccessView(texture->Handle(), &viewDesc, uav.AddressOf()));
+		AddSupportedUsage(ViewUsage::ShaderWrite);
     }
 }
 

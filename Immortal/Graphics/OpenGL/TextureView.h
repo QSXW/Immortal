@@ -23,6 +23,16 @@ public:
 
     virtual ~TextureView() override;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		return Supports(usage) ? reinterpret_cast<Anonymous>(uintptr_t(handle)) : nullptr;
+	}
+
+	uint32_t GetTextureHandle() const
+	{
+		return IsValid() ? handle : 0;
+	}
+
 	GL_FORMAT GetNativeFormat() const
     {
         return format;

@@ -60,6 +60,10 @@ TextureView::TextureView(Texture *texture, const TextureViewDescription &descrip
         GetMipLevelCount(),
         GetBaseArrayLayer(),
         GetArrayLayerCount());
+	if (handle)
+	{
+		AddSupportedUsage(GetUsage());
+	}
 }
 
 TextureView::~TextureView()

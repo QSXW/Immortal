@@ -69,6 +69,14 @@ static bool IsTextureDescriptor(VkDescriptorType type)
 	       type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
 }
 
+static ViewUsage GetRequiredViewUsage(VkDescriptorType type)
+{
+	return type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ||
+	       type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ? ViewUsage::ShaderWrite : ViewUsage::ShaderRead;
+}
+
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 {
 	VkDescriptorType descriptorType;
@@ -112,10 +120,20 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 	}
 
 	BufferView *view = InterpretAs<BufferView>(_view);
+	const ViewUsage requiredUsage = GetRequiredViewUsage(descriptorType);
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("Vulkan buffer view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
+	const bool texel = IsTexelBufferDescriptor(descriptorType);
+	if (texel != (view->GetFormat() != Format::None))
+	{
+		LOG::ERR("Vulkan buffer view kind does not match descriptor slot {}", slot);
+		return;
+	}
 	VkBufferView texelBufferView = view->GetTexelBufferView();
 	const VkDescriptorBufferInfo &bufferInfo = view->GetDescriptorInfo();
-	const bool texel = descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
-	                   descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
 
 	VkWriteDescriptorSet writeDescriptorSet{
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -175,6 +193,12 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 	}
 
 	TextureView *view = InterpretAs<TextureView>(_view);
+	const ViewUsage requiredUsage = GetRequiredViewUsage(descriptorType);
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("Vulkan texture view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
 	VkDescriptorImageInfo descriptorImageInfo = view->GetDescriptorInfo(descriptorType);
 
 	VkWriteDescriptorSet writeDescriptorSet{

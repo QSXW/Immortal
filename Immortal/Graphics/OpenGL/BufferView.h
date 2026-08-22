@@ -18,14 +18,23 @@ public:
 
     virtual ~BufferView() override;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		if (!Supports(usage))
+		{
+			return nullptr;
+		}
+		return reinterpret_cast<Anonymous>(uintptr_t(IsTexelView() ? textureHandle : bufferHandle));
+	}
+
     uint32_t GetBufferHandle() const
     {
-        return bufferHandle;
+		return IsValid() ? bufferHandle : 0;
     }
 
     uint32_t GetTextureHandle() const
     {
-        return textureHandle;
+		return IsValid() ? textureHandle : 0;
     }
 
     GL_FORMAT GetNativeFormat() const

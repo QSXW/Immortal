@@ -83,14 +83,26 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
 		LOG::ERR("Vulkan texture view format override requires a mutable-format image");
 		return;
 	}
-	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && !(texture->GetUsage() & VK_IMAGE_USAGE_SAMPLED_BIT))
+	ViewUsage supportedUsage = ViewUsage::None;
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) &&
+		(texture->GetUsage() & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)))
+	{
+		supportedUsage |= ViewUsage::ShaderRead;
+	}
+	else if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
 	{
 		LOG::ERR("Vulkan texture was not created for shader-readable views");
-		return;
 	}
-	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && !(texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT))
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && (texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT))
+	{
+		supportedUsage |= ViewUsage::ShaderWrite;
+	}
+	else if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite))
 	{
 		LOG::ERR("Vulkan texture was not created for shader-writable views");
+	}
+	if (supportedUsage == ViewUsage::None)
+	{
 		return;
 	}
 
@@ -115,17 +127,19 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
             .layerCount = GetArrayLayerCount(),
         },
     };
-	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
+	if (HasViewUsage(supportedUsage, ViewUsage::ShaderRead))
 	{
 		Check(device->Create(&createInfo, &handle));
+		AddSupportedUsage(ViewUsage::ShaderRead);
 	}
 
-	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite))
+	if (HasViewUsage(supportedUsage, ViewUsage::ShaderWrite))
     {
         VkImageViewCreateInfo storageCreateInfo = createInfo;
         storageCreateInfo.viewType = GetStorageViewType(texture, GetArrayLayerCount());
         storageCreateInfo.subresourceRange.levelCount = 1;
         Check(device->Create(&storageCreateInfo, &storageHandle));
+		AddSupportedUsage(ViewUsage::ShaderWrite);
     }
 }
 
@@ -147,7 +161,7 @@ VkDescriptorImageInfo TextureView::GetDescriptorInfo(VkDescriptorType descriptor
 {
     Texture *texture = InterpretAs<Texture>(GetTexture());
     const bool storage = descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    const VkImageView descriptorHandle = storage ? storageHandle : handle;
+	const VkImageView descriptorHandle = storage ? GetStorageImageView() : GetSampledImageView();
     SLASSERT(descriptorHandle && "The texture view is incompatible with the requested descriptor type");
     return {
         .sampler = VK_NULL_HANDLE,

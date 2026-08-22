@@ -23,6 +23,16 @@ public:
 	TextureView(Texture *texture, const TextureViewDescription &description);
 
     virtual ~TextureView() override = default;
+
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		return Supports(usage) ? static_cast<Anonymous>(handle) : nullptr;
+	}
+
+	MTL::Texture *GetTextureHandle() const
+	{
+		return IsValid() ? handle : nullptr;
+	}
 };
 
 }

@@ -20,9 +20,23 @@ public:
 
     virtual ~BufferView() override;
 
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const override
+	{
+		if (!Supports(usage))
+		{
+			return nullptr;
+		}
+		return GetFormat() == Format::None ? ToAnonymousHandle(descriptor.buffer) : ToAnonymousHandle(handle);
+	}
+
+	VkBuffer GetBufferHandle() const
+	{
+		return IsValid() ? descriptor.buffer : VK_NULL_HANDLE;
+	}
+
     VkBufferView GetTexelBufferView() const
     {
-        return handle;
+		return IsValid() ? handle : VK_NULL_HANDLE;
     }
 
     const VkDescriptorBufferInfo &GetDescriptorInfo() const

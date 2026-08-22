@@ -12,6 +12,13 @@ namespace Immortal
 namespace OpenGL
 {
 
+static ViewUsage GetRequiredViewUsage(DescriptorType type)
+{
+	return type == DescriptorType::StorageBuffer ||
+	       type == DescriptorType::Image2D ||
+	       type == DescriptorType::ImageBuffer ? ViewUsage::ShaderWrite : ViewUsage::ShaderRead;
+}
+
 DescriptorSet::DescriptorSet(Pipeline *pipeline) :
     descriptors{ pipeline->GetDescriptors() },
     sampler{}
@@ -47,6 +54,20 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 	}
 
 	BufferView *view = InterpretAs<BufferView>(_view);
+	const ViewUsage requiredUsage = GetRequiredViewUsage(descriptors[slot].type);
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("OpenGL buffer view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
+	const DescriptorType reflectedType = descriptors[slot].type;
+	const bool expectsTexelView = reflectedType == DescriptorType::SamplerBuffer || reflectedType == DescriptorType::ImageBuffer;
+	const bool expectsBufferView = reflectedType == DescriptorType::UniformBuffer || reflectedType == DescriptorType::StorageBuffer;
+	if ((expectsTexelView && !view->IsTexelView()) || (expectsBufferView && view->IsTexelView()))
+	{
+		LOG::ERR("OpenGL buffer view kind does not match descriptor slot {}", slot);
+		return;
+	}
 	if (view->IsTexelView())
 	{
 		descriptors[slot].handle = view->GetTextureHandle();
@@ -56,7 +77,10 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 	else
 	{
 		descriptors[slot].handle = view->GetBufferHandle();
-		descriptors[slot].type = DescriptorType::StorageBuffer;
+		if (!expectsBufferView)
+		{
+			descriptors[slot].type = DescriptorType::StorageBuffer;
+		}
 	}
 	descriptors[slot].binding = slot;
 	descriptors[slot].offset = view->GetOffset();
@@ -89,6 +113,12 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 	}
 
 	TextureView *view = InterpretAs<TextureView>(_view);
+	const ViewUsage requiredUsage = GetRequiredViewUsage(descriptors[slot].type);
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("OpenGL texture view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
 	descriptors[slot].handle = *view;
 	descriptors[slot].binding = slot;
 	descriptors[slot].format = view->GetNativeFormat();

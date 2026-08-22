@@ -15,12 +15,15 @@ class IMMORTAL_API BufferView : public IObject
 public:
     BufferView() :
         buffer{},
-        description{}
+		description{},
+		supportedUsage{}
     {
 
     }
 
     virtual ~BufferView() = default;
+
+	virtual Anonymous GetBackendHandle(ViewUsage usage = ViewUsage::ShaderRead) const = 0;
 
     Buffer *GetBuffer() const
     {
@@ -52,6 +55,21 @@ public:
 		return description.usage;
 	}
 
+	ViewUsage GetSupportedUsage() const
+	{
+		return supportedUsage;
+	}
+
+	bool Supports(ViewUsage usage) const
+	{
+		return SupportsViewUsage(supportedUsage, usage);
+	}
+
+	bool IsValid() const
+	{
+		return supportedUsage != ViewUsage::None;
+	}
+
 	const BufferViewDescription &GetDescription() const
 	{
 		return description;
@@ -69,7 +87,8 @@ protected:
 
 	BufferView(Buffer *buffer, const BufferViewDescription &description) :
         buffer{ buffer },
-		description{ description }
+		description{ description },
+		supportedUsage{}
     {
 		if (this->description.format != Format::None)
 		{
@@ -94,10 +113,16 @@ protected:
 		}
     }
 
-protected:
+	void AddSupportedUsage(ViewUsage usage)
+	{
+		supportedUsage |= usage;
+	}
+
     Ref<Buffer> buffer;
 
 	BufferViewDescription description;
+
+	ViewUsage supportedUsage;
 };
 
 using SuperBufferView = BufferView;

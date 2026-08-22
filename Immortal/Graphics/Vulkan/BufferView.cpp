@@ -42,21 +42,35 @@ BufferView::BufferView(Device *device, Buffer *buffer, const BufferViewDescripti
 		.offset = GetOffset(),
 		.range = GetSize(),
     };
+	const VkBufferUsageFlags bufferUsage = buffer->GetUsage();
+	const bool texel = GetFormat() != Format::None;
+	ViewUsage supportedUsage = ViewUsage::None;
+	const VkBufferUsageFlags readUsage = texel ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT :
+	                                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+	const VkBufferUsageFlags writeUsage = texel ? VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && (bufferUsage & readUsage))
+	{
+		supportedUsage |= ViewUsage::ShaderRead;
+	}
+	else if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
+	{
+		LOG::ERR("Vulkan buffer was not created for a shader-readable view");
+	}
+	if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && (bufferUsage & writeUsage))
+	{
+		supportedUsage |= ViewUsage::ShaderWrite;
+	}
+	else if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite))
+	{
+		LOG::ERR("Vulkan buffer was not created for a shader-writable view");
+	}
+	if (supportedUsage == ViewUsage::None)
+	{
+		return;
+	}
 
-    if (GetFormat() != Format::None)
+	if (texel)
     {
-		const VkBufferUsageFlags bufferUsage = buffer->GetUsage();
-		if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && !(bufferUsage & VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT))
-		{
-			LOG::ERR("Vulkan buffer was not created for a shader-readable texel view");
-			return;
-		}
-		if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && !(bufferUsage & VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT))
-		{
-			LOG::ERR("Vulkan buffer was not created for a shader-writable texel view");
-			return;
-		}
-
         const VkDeviceSize range = GetSize();
         SLASSERT(range && "A typed buffer view requires at least one complete element");
         if (!range)
@@ -75,6 +89,7 @@ BufferView::BufferView(Device *device, Buffer *buffer, const BufferViewDescripti
         };
         Check(device->CreateBufferView(&createInfo, &handle));
     }
+	AddSupportedUsage(supportedUsage);
 }
 
 BufferView::~BufferView()

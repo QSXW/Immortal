@@ -37,6 +37,7 @@ BufferView::BufferView(Buffer *buffer, const BufferViewDescription &description)
 	}
 	if (GetFormat() == Format::None)
 	{
+		AddSupportedUsage(GetUsage());
 		return;
 	}
 
@@ -75,6 +76,10 @@ BufferView::BufferView(Buffer *buffer, const BufferViewDescription &description)
 	textureHandle = bufferHandle->newTexture(descriptor, GetOffset(), bytesPerRow);
     descriptor->release();
     SLASSERT(textureHandle && "Failed to create a Metal texture-buffer view");
+	if (textureHandle)
+	{
+		AddSupportedUsage(GetUsage());
+	}
 }
 
 BufferView::~BufferView()

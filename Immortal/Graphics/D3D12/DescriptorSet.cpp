@@ -139,7 +139,14 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *view)
 		LOG::ERR("D3D12 descriptor slot {} does not accept a buffer view", slot);
 		return;
 	}
-	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = InterpretAs<BufferView>(view)->GetDescriptor(rangeType);
+	BufferView *bufferView = InterpretAs<BufferView>(view);
+	const ViewUsage requiredUsage = rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? ViewUsage::ShaderWrite : ViewUsage::ShaderRead;
+	if (!bufferView || !bufferView->Supports(requiredUsage))
+	{
+		LOG::ERR("D3D12 buffer view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
+	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = bufferView->GetDescriptor(rangeType);
 	SetDescriptorSlot(this, descriptors[type], descriptorIndex, descriptorHandle, type);
 }
 
@@ -163,7 +170,6 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 {
 	TextureView *view = InterpretAs<TextureView>(_view);
-	Texture *texture = InterpretAs<Texture>(view->GetTexture());
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
 	uint32_t descriptorIndex;
@@ -172,6 +178,13 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 		LOG::ERR("D3D12 descriptor slot {} does not accept a texture view", slot);
 		return;
 	}
+	const ViewUsage requiredUsage = rangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV ? ViewUsage::ShaderWrite : ViewUsage::ShaderRead;
+	if (!view || !view->Supports(requiredUsage))
+	{
+		LOG::ERR("D3D12 texture view does not support the access required by descriptor slot {}", slot);
+		return;
+	}
+	Texture *texture = InterpretAs<Texture>(view->GetTexture());
 	SetDescriptorSlot(this, descriptors[type], descriptorIndex, view->GetDescriptor(rangeType), type);
 	TrackTextureBinding(slot, texture, rangeType);
 }

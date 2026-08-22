@@ -79,6 +79,7 @@ void BufferView::Create(Buffer *buffer, Format format, uint32_t byteStride)
     if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
     {
 		device->CreateShaderResourceView(*buffer, &srvDesc, descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_SRV]);
+		AddSupportedUsage(ViewUsage::ShaderRead);
 	}
 
     if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) &&
@@ -96,6 +97,7 @@ void BufferView::Create(Buffer *buffer, Format format, uint32_t byteStride)
             }
         };
         device->CreateUnorderedAccessView(*buffer, nullptr, &desc, descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_UAV]);
+		AddSupportedUsage(ViewUsage::ShaderWrite);
     }
 }
 
