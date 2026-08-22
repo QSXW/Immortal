@@ -4,6 +4,7 @@
 #include "Types.h"
 #include "Format.h"
 #include "Shared/IObject.h"
+#include "ViewDescription.h"
 
 namespace Immortal
 {
@@ -146,9 +147,17 @@ public:
 		return nullptr;
 	}
 
-	virtual BufferView *CreateBufferView(Buffer *buffer, Format format, uint32_t byteStride)
+	virtual BufferView *CreateBufferView(Buffer *buffer, const BufferViewDescription &description)
 	{
 		return nullptr;
+	}
+
+	virtual BufferView *CreateBufferView(Buffer *buffer, Format format, uint32_t byteStride)
+	{
+		return CreateBufferView(buffer, BufferViewDescription{
+			.format = format,
+			.byteStride = byteStride,
+		});
 	}
 
     /**

@@ -17,6 +17,8 @@ class IMMORTAL_API BufferView : public SuperBufferView, public NonDispatchableHa
 public:
     BufferView(Device *device, Buffer *buffer, Format format, uint32_t byteStride);
 
+	BufferView(Device *device, Buffer *buffer, const BufferViewDescription &description);
+
     virtual ~BufferView() override = default;
 
     const Descriptor<SRV> &GetDescriptor() const

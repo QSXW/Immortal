@@ -40,8 +40,8 @@ void SetResource(MTL::RenderCommandEncoder *renderCommandEncoder, const std::vec
 			}
 			else if constexpr (std::is_same_v<T, Buffer>)
 			{
-				renderCommandEncoder->setVertexBuffer(data[i], 0, j);
-				renderCommandEncoder->setFragmentBuffer(data[i], 0, j);
+				renderCommandEncoder->setVertexBuffer(data[i].handle, data[i].offset, j);
+				renderCommandEncoder->setFragmentBuffer(data[i].handle, data[i].offset, j);
 			}
 			j++;
 		}
@@ -65,7 +65,7 @@ void SetResource(MTL::ComputeCommandEncoder *computeCommandEncoder, const std::v
 			}
 			else if constexpr (std::is_same_v<T, Buffer>)
 			{
-				computeCommandEncoder->setBuffer(data[i], 0, j);
+				computeCommandEncoder->setBuffer(data[i].handle, data[i].offset, j);
 			}
 			j++;
 		}
@@ -87,7 +87,15 @@ DescriptorSet::~DescriptorSet()
 
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 {
-	SetTemplate<Buffer>(slot, _buffer, buffers);
+	Buffer *buffer = InterpretAs<Buffer>(_buffer);
+	if (slot >= buffers.size())
+	{
+		buffers.resize(slot + 1);
+	}
+	buffers[slot] = {
+		.handle = *buffer,
+		.offset = 0,
+	};
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
@@ -102,7 +110,7 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 		textures[slot] = view->GetTextureHandle();
 		if (slot < buffers.size())
 		{
-			buffers[slot] = nullptr;
+			buffers[slot] = {};
 		}
 	}
 	else
@@ -111,7 +119,10 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 		{
 			buffers.resize(slot + 1);
 		}
-		buffers[slot] = view->GetBufferHandle();
+		buffers[slot] = {
+			.handle = view->GetBufferHandle(),
+			.offset = NS::UInteger(view->GetOffset()),
+		};
 		if (slot < textures.size())
 		{
 			textures[slot] = nullptr;

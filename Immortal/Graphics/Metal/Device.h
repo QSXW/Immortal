@@ -72,6 +72,8 @@ public:
 
     virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
 
+	virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, const BufferViewDescription &description) override;
+
     virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 
     virtual SuperGPUEvent *CreateGPUEvent(const std::string &name) override;

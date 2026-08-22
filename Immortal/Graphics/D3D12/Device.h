@@ -79,6 +79,8 @@ public:
 
     virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
 
+	virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, const BufferViewDescription &description) override;
+
     virtual SuperTextureView *CreateTextureView(
         SuperTexture *texture,
         uint32_t baseMipLevel = 0,

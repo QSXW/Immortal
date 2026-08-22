@@ -18,6 +18,19 @@ class Pipeline;
 class IMMORTAL_API DescriptorSet : public SuperDescriptorSet
 {
 public:
+	struct BufferBinding
+	{
+		MTL::Buffer *handle{};
+
+		NS::UInteger offset{};
+
+		explicit operator bool() const
+		{
+			return handle != nullptr;
+		}
+	};
+
+public:
 	DescriptorSet(Device *device, Pipeline *pipeline);
 
     virtual ~DescriptorSet() override;
@@ -38,7 +51,7 @@ public:
 	void Set(MTL::ComputeCommandEncoder *computeEncodeEncoder);
 
 protected:
-	std::vector<MTL::Buffer *> buffers;
+	std::vector<BufferBinding> buffers;
 
 	std::vector<MTL::Texture *> textures;
 

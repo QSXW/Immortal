@@ -14,6 +14,8 @@ class IMMORTAL_API BufferView : public SuperBufferView
 public:
     BufferView(Buffer *buffer, Format format, uint32_t byteStride);
 
+	BufferView(Buffer *buffer, const BufferViewDescription &description);
+
     virtual ~BufferView() override;
 
     uint32_t GetBufferHandle() const

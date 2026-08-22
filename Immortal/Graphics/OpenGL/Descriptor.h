@@ -26,6 +26,10 @@ struct Descriptor
 
     uint32_t binding{};
 
+	uint64_t offset{};
+
+	uint64_t size{};
+
     DescriptorType type{ DescriptorType::None };
 
     GL_FORMAT format{ GL_FORMAT_INVALID };

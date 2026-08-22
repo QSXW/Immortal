@@ -21,6 +21,8 @@ public:
 
     BufferView(Device *device, Buffer *buffer, uint32_t byteStride);
 
+	BufferView(Device *device, Buffer *buffer, const BufferViewDescription &description);
+
     virtual ~BufferView() override;
 
 public:

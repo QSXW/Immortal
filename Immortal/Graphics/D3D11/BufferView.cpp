@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Device.h"
+#include "Shared/Log.h"
 
 namespace Immortal
 {
@@ -9,47 +10,64 @@ namespace D3D11
 {
 
 BufferView::BufferView(Device *device, Buffer *buffer, Format format, uint32_t byteStride) :
-    SuperBufferView{ buffer, format, format != Format::None ? uint32_t(format.GetTexelSize()) : byteStride },
+	BufferView{ device, buffer, BufferViewDescription{
+		.format = format,
+		.byteStride = byteStride,
+	} }
+{
+
+}
+
+BufferView::BufferView(Device *device, Buffer *buffer, const BufferViewDescription &description) :
+    SuperBufferView{ buffer, description },
     NonDispatchableHandle{ device },
     descriptor{},
     uav{}
 {
-    const uint32_t stride = format != Format::None ? uint32_t(format.GetTexelSize()) : byteStride;
-    SLASSERT(buffer && stride && "A buffer view requires a valid buffer and byte stride");
-    if (!buffer || !stride)
+    const uint32_t stride = GetByteStride();
+    SLASSERT(buffer && stride && GetSize() && "A buffer view requires a valid, non-empty buffer range");
+    SLASSERT(!buffer || !stride || GetOffset() % stride == 0 && "A buffer view offset must be aligned to its element stride");
+    if (!buffer || !stride || !GetSize() || GetOffset() % stride != 0)
     {
         return;
     }
 
     D3D11_BUFFER_DESC bufferDesc{};
     buffer->Handle()->GetDesc(&bufferDesc);
-    const uint32_t elementCount = uint32_t(buffer->GetSize() / stride);
+    if (GetFormat() == Format::None && bufferDesc.StructureByteStride != stride)
+    {
+		LOG::ERR("D3D11 structured buffer view stride {} does not match the buffer stride {}", stride, bufferDesc.StructureByteStride);
+		return;
+	}
+
+    const uint32_t firstElement = uint32_t(GetOffset() / stride);
+    const uint32_t elementCount = uint32_t(GetSize() / stride);
     SLASSERT(elementCount && "A buffer view requires at least one complete element");
     if (!elementCount)
     {
         return;
     }
 
-    if (bufferDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE)
+    if (HasViewUsage(GetUsage(), ViewUsage::ShaderRead) && (bufferDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE))
     {
         D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{
-            .Format = format,
+            .Format = GetFormat(),
             .ViewDimension = D3D11_SRV_DIMENSION_BUFFER,
             .Buffer = {
-                .FirstElement = 0,
+                .FirstElement = firstElement,
                 .NumElements = elementCount,
             },
         };
         Check(device->CreateShaderResourceView(buffer->Handle(), &viewDesc, descriptor.AddressOf()));
     }
 
-    if (bufferDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS)
+    if (HasViewUsage(GetUsage(), ViewUsage::ShaderWrite) && (bufferDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
     {
         D3D11_UNORDERED_ACCESS_VIEW_DESC viewDesc{
-            .Format = format,
+            .Format = GetFormat(),
             .ViewDimension = D3D11_UAV_DIMENSION_BUFFER,
             .Buffer = {
-                .FirstElement = 0,
+                .FirstElement = firstElement,
                 .NumElements = elementCount,
                 .Flags = 0,
             },

@@ -1,0 +1,37 @@
+#pragma once
+
+#include "Core.h"
+#include "Format.h"
+
+namespace Immortal
+{
+
+enum class ViewUsage
+{
+	None = 0,
+	ShaderRead = BIT(0),
+	ShaderWrite = BIT(1),
+	Default = BIT(0) | BIT(1),
+};
+SL_ENABLE_BITWISE_OPERATOR(ViewUsage)
+
+constexpr bool HasViewUsage(ViewUsage usage, ViewUsage required)
+{
+	return (uint32_t(usage) & uint32_t(required)) != 0;
+}
+
+struct BufferViewDescription
+{
+	Format format{};
+
+	uint64_t offset{};
+
+	// A zero size selects all bytes after offset.
+	uint64_t size{};
+
+	uint32_t byteStride{};
+
+	ViewUsage usage{ ViewUsage::Default };
+};
+
+}

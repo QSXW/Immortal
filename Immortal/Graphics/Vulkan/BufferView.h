@@ -16,6 +16,8 @@ class IMMORTAL_API BufferView : public SuperBufferView, public Handle<VkBufferVi
 public:
     BufferView(Device *device, Buffer *buffer, Format format, uint32_t byteStride);
 
+	BufferView(Device *device, Buffer *buffer, const BufferViewDescription &description);
+
     virtual ~BufferView() override;
 
     VkBufferView GetTexelBufferView() const

@@ -142,7 +142,15 @@ SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memor
 
 SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)
 {
-	return new BufferView{ this, InterpretAs<Buffer>(_buffer), format, format != Format::None ? uint32_t(format.GetTexelSize()) : byteStride };
+	return CreateBufferView(_buffer, BufferViewDescription{
+		.format = format,
+		.byteStride = byteStride,
+	});
+}
+
+SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, const BufferViewDescription &description)
+{
+	return new BufferView{ this, InterpretAs<Buffer>(_buffer), description };
 }
 
 SuperTexture *Device::CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type)

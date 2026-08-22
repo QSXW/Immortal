@@ -223,13 +223,15 @@ SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memor
 
 SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)
 {
-	Buffer *buffer = InterpretAs<Buffer>(_buffer);
-	if (format != Format::None)
-	{
-		return new BufferView{ this, buffer, format };
-	}
+	return CreateBufferView(_buffer, BufferViewDescription{
+		.format = format,
+		.byteStride = byteStride,
+	});
+}
 
-	return new BufferView{ this, buffer, byteStride };
+SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, const BufferViewDescription &description)
+{
+	return new BufferView{ this, InterpretAs<Buffer>(_buffer), description };
 }
 
 SuperTextureView *Device::CreateTextureView(

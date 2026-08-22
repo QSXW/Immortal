@@ -34,6 +34,8 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 	Buffer *buffer = InterpretAs<Buffer>(_buffer);
 	descriptors[slot].handle  = *buffer;
 	descriptors[slot].binding = slot;
+	descriptors[slot].offset = 0;
+	descriptors[slot].size = buffer->GetSize();
 	descriptors[slot].type    = (buffer->GetType() & BufferType::Storage) ? DescriptorType::StorageBuffer : DescriptorType::UniformBuffer;
 }
 
@@ -57,6 +59,8 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 		descriptors[slot].type = DescriptorType::StorageBuffer;
 	}
 	descriptors[slot].binding = slot;
+	descriptors[slot].offset = view->GetOffset();
+	descriptors[slot].size = view->GetSize();
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
@@ -112,10 +116,10 @@ void DescriptorSet::BindDescriptorTable()
 		switch (desciptor.type)
 		{
 			case DescriptorType::UniformBuffer:
-				glBindBufferBase(GL_UNIFORM_BUFFER, desciptor.binding, desciptor.handle);
+				glBindBufferRange(GL_UNIFORM_BUFFER, desciptor.binding, desciptor.handle, GLintptr(desciptor.offset), GLsizeiptr(desciptor.size));
 				break;
 			case DescriptorType::StorageBuffer:
-				glBindBufferBase(GL_SHADER_STORAGE_BUFFER, desciptor.binding, desciptor.handle);
+				glBindBufferRange(GL_SHADER_STORAGE_BUFFER, desciptor.binding, desciptor.handle, GLintptr(desciptor.offset), GLsizeiptr(desciptor.size));
 				break;
 			case DescriptorType::Sampler:
 				glBindSampler(desciptor.binding, desciptor.handle);
