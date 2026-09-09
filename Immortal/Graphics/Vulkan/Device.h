@@ -1155,6 +1155,7 @@ public:
 
 public:
     using SuperDevice::CreateBuffer;
+	using SuperDevice::CreateQueryPool;
 
     Device();
 
@@ -1211,6 +1212,8 @@ public:
 	virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 
 	virtual SuperGPUEvent *CreateGPUEvent(const std::string &name) override;
+
+    virtual SuperQueryPool *CreateQueryPool(QueryType type, uint32_t count) override;
 
     virtual SuperRenderTarget *CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat = {}, const ClearValue *pClearValues = nullptr, uint32_t sampleCount = 1) override;
 

@@ -5,6 +5,7 @@
 #include "RenderTarget.h"
 #include "DescriptorSet.h"
 #include "Sampler.h"
+#include "QueryPool.h"
 
 namespace Immortal
 {
@@ -220,6 +221,16 @@ void CommandBuffer::BeginEvent(const char *pData, size_t size)
 void CommandBuffer::EndEvent()
 {
 	commandList.Handle()->EndEvent();
+}
+
+void CommandBuffer::QueryTimestamp(SuperQueryPool *_queryPool, uint32_t query)
+{
+    QueryPool *queryPool = InterpretAs<QueryPool>(_queryPool);
+    if (!queryPool || query >= queryPool->GetQueryCount())
+    {
+        return;
+    }
+    commandList.QueryTimestamp(*queryPool, query);
 }
 
 void CommandBuffer::SetPipeline(SuperPipeline *_pipeline)

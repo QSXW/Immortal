@@ -7,6 +7,7 @@
 #include "Pipeline.h"
 #include "DescriptorSet.h"
 #include "Texture.h"
+#include "QueryPool.h"
 
 namespace Immortal
 {
@@ -234,6 +235,16 @@ void CommandBuffer::BeginEvent(const char *pData, size_t size)
 void CommandBuffer::EndEvent()
 {
 	EndDebugUtilsLabelEXT();
+}
+
+void CommandBuffer::QueryTimestamp(SuperQueryPool *_queryPool, uint32_t query)
+{
+    QueryPool *queryPool = InterpretAs<QueryPool>(_queryPool);
+    if (!queryPool || query >= queryPool->GetQueryCount())
+    {
+        return;
+    }
+    WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *queryPool, query);
 }
 
 void CommandBuffer::SetPipeline(SuperPipeline *_pipeline)

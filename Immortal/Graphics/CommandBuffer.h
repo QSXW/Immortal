@@ -15,6 +15,7 @@ class Texture;
 class Pipeline;
 class DescriptorSet;
 class RenderTarget;
+class QueryPool;
 class IMMORTAL_API CommandBuffer : public IObject
 {
 public:
@@ -51,6 +52,22 @@ public:
 	 * @brief For profile
 	 */
 	virtual void EndEvent() = 0;
+
+	/**
+	 * @brief Record a GPU timestamp query.
+	 *
+	 * Backends without timestamp-query support keep the default no-op.
+	 */
+	virtual void QueryTimestamp(QueryPool *queryPool, uint32_t query)
+	{
+		(void)queryPool;
+		(void)query;
+	}
+
+	void WriteTimestamp(QueryPool *queryPool, uint32_t query)
+	{
+		QueryTimestamp(queryPool, query);
+	}
 
 	/**
 	 * @brief Set pipeline

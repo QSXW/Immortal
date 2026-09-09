@@ -35,6 +35,7 @@ class IMMORTAL_API Device : public SuperDevice
 public:
     using Primitive = ID3D12Device;
 	using SuperDevice::CreateBuffer;
+	using SuperDevice::CreateQueryPool;
 	D3D12_OPERATOR_HANDLE()
 
 public:
@@ -93,6 +94,8 @@ public:
     virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 
     virtual SuperGPUEvent *CreateGPUEvent(const std::string &name) override;
+
+    virtual SuperQueryPool *CreateQueryPool(QueryType type, uint32_t count) override;
 
     virtual SuperRenderTarget *CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat = {}, const ClearValue *pClearValues = nullptr, uint32_t sampleCount = 1) override;
 
@@ -212,6 +215,11 @@ public:
             flag,
             IID_PPV_ARGS(pfence)
             );
+    }
+
+    HRESULT CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *pDesc, ID3D12QueryHeap **ppQueryHeap) const
+    {
+        return handle->CreateQueryHeap(pDesc, IID_PPV_ARGS(ppQueryHeap));
     }
 
     HRESULT CreateCommittedResource(

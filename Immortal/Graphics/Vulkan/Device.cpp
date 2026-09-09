@@ -6,6 +6,7 @@
 #include "Shared/Async.h"
 
 #include "Buffer.h"
+#include "QueryPool.h"
 #include "BufferView.h"
 #include "DescriptorSet.h"
 #include "GPUEvent.h"
@@ -331,6 +332,15 @@ SuperCommandBuffer *Device::CreateCommandBuffer(QueueType type)
     }
 
     return new CommandBuffer{ commandPool };
+}
+
+SuperQueryPool *Device::CreateQueryPool(QueryType type, uint32_t count)
+{
+    if (type != QueryType::Timestamp || count == 0)
+    {
+        return nullptr;
+    }
+    return new QueryPool{ this, type, count };
 }
 
 SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)

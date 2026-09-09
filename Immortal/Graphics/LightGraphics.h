@@ -14,6 +14,7 @@
 #include "Graphics/PhysicalDevice.h"
 #include "Graphics/Pipeline.h"
 #include "Graphics/PipelineCache.h"
+#include "Graphics/QueryPool.h"
 #include "Graphics/Queue.h"
 #include "Graphics/RenderTarget.h"
 #include "Graphics/Sampler.h"

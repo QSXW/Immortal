@@ -6,6 +6,7 @@
 #include "TextureView.h"
 #include "Sampler.h"
 #include "Event.h"
+#include "QueryPool.h"
 #include "DescriptorPool.h"
 #include "DescriptorSet.h"
 #include "RenderTarget.h"
@@ -174,6 +175,15 @@ SuperQueue *Device::CreateQueue(QueueType type, QueuePriority priority)
 SuperCommandBuffer *Device::CreateCommandBuffer(QueueType type)
 {
 	return new CommandBuffer{ this, CAST(type) };
+}
+
+SuperQueryPool *Device::CreateQueryPool(QueryType type, uint32_t count)
+{
+    if (type != QueryType::Timestamp || count == 0)
+    {
+        return nullptr;
+    }
+    return new QueryPool{ this, type, count };
 }
 
 SuperSampler *Device::CreateSampler(Filter filter, AddressMode addressMode, CompareOperation compareOperation, float minLod, float maxLod)

@@ -3,6 +3,7 @@
 #include "Core.h"
 #include "Types.h"
 #include "Format.h"
+#include "QueryPool.h"
 #include "Shared/IObject.h"
 #include "ViewDescription.h"
 
@@ -20,6 +21,7 @@ class CommandBuffer;
 class Sampler;
 class Shader;
 class GPUEvent;
+class QueryPool;
 class GraphicsPipeline;
 class ComputePipeline;
 class RenderTarget;
@@ -189,6 +191,23 @@ public:
      * @brief Create a gpu event for synchronization.
      */
 	virtual GPUEvent *CreateGPUEvent(const std::string &name = {}) = 0;
+
+    /**
+     * @brief Create a query pool.
+     *
+     * Backends without timestamp-query support return nullptr.
+     */
+    virtual QueryPool *CreateQueryPool(QueryType type, uint32_t count)
+    {
+		(void)type;
+		(void)count;
+		return nullptr;
+    }
+
+    QueryPool *CreateQueryPool(uint32_t count)
+    {
+		return CreateQueryPool(QueryType::Timestamp, count);
+    }
 
     /**
      * @brief Create a render target

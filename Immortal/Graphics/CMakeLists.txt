@@ -76,6 +76,8 @@ set(D3D12_FILES
     CommandList.cpp
     CommandList.h
     Common.h
+    QueryPool.cpp
+    QueryPool.h
     DescriptorHeap.cpp
     DescriptorHeap.h
     DescriptorPool.cpp
@@ -180,6 +182,8 @@ set(VULKAN_FILES
    CommandBuffer.h
    CommandPool.cpp
    CommandPool.h
+   QueryPool.cpp
+   QueryPool.h
    Descriptor.h
    DescriptorPool.cpp
    DescriptorPool.h
@@ -307,6 +311,7 @@ set(GRAPHICS_FILES
     Pipeline.h
     Queue.cpp
     Queue.h
+    QueryPool.h
     GraphicsPrecompiledHeader.h
     Input.cpp
     Input.h

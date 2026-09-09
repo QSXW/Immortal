@@ -16,6 +16,7 @@ namespace Vulkan
 
 class CommandPool;
 class Pipeline;
+class QueryPool;
 class IMMORTAL_API CommandBuffer : public SuperCommandBuffer, public Handle<VkCommandBuffer>
 {
 public:
@@ -1184,6 +1185,8 @@ public:
 	virtual void BeginEvent(const char *pData, size_t size) override;
 
 	virtual void EndEvent() override;
+
+	virtual void QueryTimestamp(SuperQueryPool *queryPool, uint32_t query) override;
 
 	virtual void SetPipeline(SuperPipeline *pipeline) override;
 

@@ -204,6 +204,22 @@ public:
         handle->Dispatch(ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
     }
 
+    void EndQuery(ID3D12QueryHeap *pQueryHeap, D3D12_QUERY_TYPE type, UINT index)
+    {
+        Record();
+        handle->EndQuery(pQueryHeap, type, index);
+    }
+
+    void QueryTimestamp(ID3D12QueryHeap *pQueryHeap, UINT index)
+    {
+        EndQuery(pQueryHeap, D3D12_QUERY_TYPE_TIMESTAMP, index);
+    }
+
+    void WriteTimestamp(ID3D12QueryHeap *pQueryHeap, UINT index)
+    {
+        QueryTimestamp(pQueryHeap, index);
+    }
+
     void DispatchMesh(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ)
     {
 		Record();

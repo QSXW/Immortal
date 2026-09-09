@@ -62,6 +62,13 @@ enum class CommandBufferType
 };
 SL_ENABLE_BITWISE_OPERATOR(CommandBufferType)
 
+enum class QueryType
+{
+    Timestamp,
+};
+
+using QueryPoolType = QueryType;
+
 enum class MemoryType
 {
     Host,
