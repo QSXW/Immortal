@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <filesystem>
 
 #include "Stream.h"
 
@@ -31,18 +32,14 @@ struct Chunk
 class RF
 {
 public:
-    RF(const std::string &filename) :
-        output{ filename },
-        stream{ Stream::Mode::Write }
+    RF(const std::filesystem::path &filename) :
+        RF{ filename, Stream::Mode::Write }
     {
-        stream.Open(output);
     }
 
-    RF(const std::string &filename, Stream::Mode mode) :
-        output{ filename },
-        stream{ mode }
+    RF(const std::filesystem::path &filename, Stream::Mode mode) :
+        stream{ String{ filename }, mode }
     {
-        stream.Open(output);
     }
 
     ~RF()
@@ -146,8 +143,6 @@ public:
     }
 
 private:
-    std::string output;
-
     std::vector<uint8_t> buffer;
 
     Stream stream;

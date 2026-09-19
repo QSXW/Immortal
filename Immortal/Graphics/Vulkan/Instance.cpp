@@ -4,6 +4,8 @@
 #include "PhysicalDevice.h"
 #include "Surface.h"
 #include "Window.h"
+#include "Shared/ApplicationPaths.h"
+#include "String/IString.h"
 
 namespace Immortal
 {
@@ -125,6 +127,7 @@ Instance::Instance(const char                                   *applicationName
                    uint32_t                                      apiVersion) :
     Instance{}
 {
+    const std::string name = applicationName && *applicationName ? applicationName : ApplicationPaths::GetExecutableName();
     uint32_t extensionCount;
     Check(EnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr));
     std::vector<VkExtensionProperties> availableExtension{ extensionCount };
@@ -196,9 +199,9 @@ Instance::Instance(const char                                   *applicationName
     VkApplicationInfo appInfo = {
         .sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pNext              = nullptr,
-        .pApplicationName   = applicationName,
+        .pApplicationName   = name.c_str(),
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
-        .pEngineName        = applicationName,
+        .pEngineName        = "ImmortalGraphics",
         .engineVersion      = VK_MAKE_VERSION(1, 0, 0),
         .apiVersion         = apiVersion,
     };
@@ -253,6 +256,7 @@ Instance::Instance(const char                                   *applicationName
     }
 #endif
 
+    InitializeShaderCacheDirectory(name);
     EnumeratePhysicalDevice();
 }
 
@@ -263,7 +267,29 @@ Instance::Instance(VkInstance instance) :
     {
         throw RuntimeException("Instance is not valid!");
     }
+    InitializeShaderCacheDirectory(ApplicationPaths::GetExecutableName());
     EnumeratePhysicalDevice();
+}
+
+void Instance::InitializeShaderCacheDirectory(const std::string &applicationName)
+{
+    auto directory = ApplicationPaths::GetCacheDirectory(applicationName);
+    if (directory.empty())
+    {
+        LOG::WARN("No user cache directory available for '{}'; Vulkan disk caching is disabled", applicationName);
+        return;
+    }
+    directory /= "Vulkan";
+    directory /= "SpirvCache";
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    if (error)
+    {
+        LOG::WARN("Cannot create Vulkan shader cache for '{}': {}; disk caching is disabled", applicationName, error.message());
+        return;
+    }
+    shaderCacheDirectory = std::move(directory);
+    LOG::INFO("Vulkan SPIR-V cache: {}", String{ shaderCacheDirectory }.c_str());
 }
 
 Instance::~Instance()

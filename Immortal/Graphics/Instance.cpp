@@ -31,7 +31,7 @@
 namespace Immortal
 {
 
-Instance *Instance::CreateInstance(BackendAPI apiType, Window::Type windowType)
+Instance *Instance::CreateInstance(BackendAPI apiType, Window::Type windowType, const char *applicationName)
 {
 	switch (apiType)
     {
@@ -93,7 +93,7 @@ Instance *Instance::CreateInstance(BackendAPI apiType, Window::Type windowType)
 #	endif
 			};
 
-			return new Vulkan::Instance{ "ImmortalGraphics", instanceExtensions, validationLayers };
+			return new Vulkan::Instance{ applicationName, instanceExtensions, validationLayers };
         }
 #endif
 #ifdef IMMORTAL_ENABLE_OPENGL

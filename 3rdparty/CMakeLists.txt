@@ -329,6 +329,8 @@ target_link_libraries("imgui" PUBLIC glfw)
 set_property(TARGET imgui PROPERTY FOLDER "3rdparty")
 
 # SPIRV-Cross
+# The renderer compiles with DXC; upstream tests additionally require glslangValidator.
+set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "Enable SPIRV-Cross tests" FORCE)
 add_subdirectory(SPIRV-Cross)
 
 set_property(TARGET spirv-cross         PROPERTY FOLDER "3rdparty")

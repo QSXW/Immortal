@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(SRC_FILES
+    ApplicationPaths.cpp
+    ApplicationPaths.h
     Async.cpp
     Async.h
     Coroutine.h
@@ -30,6 +32,10 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     slapi
     spdlog_header_only
     concurrentqueue)
+
+if (WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE shell32 ole32 uuid)
+endif()
 
 if (NOT APPLE)
     target_precompile_headers(${PROJECT_NAME} PUBLIC $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/SharedPrecompiledHeader.h>)

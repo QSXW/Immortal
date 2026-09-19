@@ -2,7 +2,6 @@
 
 #include <stack>
 
-#include "FileSystem/FileSystem.h"
 #include "Device.h"
 #include "FileSystem/RF.h"
 #include "Shared/DLLLoader.h"
@@ -14,16 +13,14 @@ namespace Immortal
 namespace Vulkan
 {
 
-void CacheSpirv(const std::string &path, const std::string &shaderName, const std::string &src, const std::vector<uint8_t> &spirv, uint32_t identifierSize, const uint8_t *identifier)
+void CacheSpirv(const std::filesystem::path &path, const std::string &shaderName, const std::string &src, const std::vector<uint8_t> &spirv, uint32_t identifierSize, const uint8_t *identifier)
 {
-    std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + std::string{ ".spirv" };
-
-    if (!FileSystem::Exists(path))
+    if (path.empty())
     {
-        FileSystem::CreateDirectory(path);
+        return;
     }
-
-    RF rf{ FileSystem::Join(path, filename), Stream::Mode::Write };
+    const std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + ".spirv";
+    RF rf{ path / filename, Stream::Mode::Write };
 
     if (!rf.Writable())
     {
@@ -38,16 +35,14 @@ void CacheSpirv(const std::string &path, const std::string &shaderName, const st
     rf.Write();
 }
 
-bool ReadSpirv(const std::string &path, const std::string &shaderName, const std::string &src, std::vector<uint8_t> &spirv, uint32_t *pIdentifierSize, uint8_t *identifier)
+bool ReadSpirv(const std::filesystem::path &path, const std::string &shaderName, const std::string &src, std::vector<uint8_t> &spirv, uint32_t *pIdentifierSize, uint8_t *identifier)
 {
-    std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + std::string{ ".spirv" };
-
-    if (!FileSystem::Exists(path))
+    if (path.empty())
     {
-        FileSystem::CreateDirectory(path);
+        return false;
     }
-
-    RF rf{ FileSystem::Join(path, filename), Stream::Mode::Read };
+    const std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + ".spirv";
+    RF rf{ path / filename, Stream::Mode::Read };
     if (!rf.Readable())
     {
         return false;
@@ -166,7 +161,7 @@ void Shader::GetPipelineShaderStageCreateInfo(VkPipelineShaderStageCreateInfo *p
 
 void Shader::Load(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint)
 {
-    constexpr const char *tmpPath = "SpirvCache/";
+    const auto &cachePath = device->Get<PhysicalDevice>().Get<Instance>()->GetShaderCacheDirectory();
 
     std::string error;
 	VkShaderModuleCreateInfo createInfo = {
@@ -177,7 +172,7 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 	    .pCode    = nullptr,
 	};
 
-    if (!ReadSpirv(tmpPath, name, source, spirv, &identifierSize, identifier))
+    if (!ReadSpirv(cachePath, name, source, spirv, &identifierSize, identifier))
     {
 		DirectXShaderCompiler compiler{};
 		if (!compiler.Compile(name, ShaderSourceType::HLSL, ShaderBinaryType::SPIRV, stage, source.size(), source.data(), entryPoint.c_str(), spirv, error))
@@ -196,7 +191,7 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 		    device->GetShaderModuleCreateInfoIdentifierEXT(&createInfo, &shaderModuleIdentifier);
         }
 
-        CacheSpirv(tmpPath, name, source, spirv, shaderModuleIdentifier.identifierSize, shaderModuleIdentifier.identifier);
+        CacheSpirv(cachePath, name, source, spirv, shaderModuleIdentifier.identifierSize, shaderModuleIdentifier.identifier);
     }
 
     Construct();

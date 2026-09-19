@@ -45,7 +45,7 @@ Application::Application(BackendAPI graphicsBackendAPI, int deviceId, const std:
     window->SetIcon("Assets/Icon/Terminal.png");
     window->SetEventCallback(std::bind(&Application::OnEvent, this, std::placeholders::_1));
 
-    instance = Instance::CreateInstance(graphicsBackendAPI, window->GetType());
+    instance = Instance::CreateInstance(graphicsBackendAPI, window->GetType(), name.c_str());
 	device = instance->CreateDevice(deviceId == AUTO_DEVICE_ID ? 0 :deviceId);
     queue = device->CreateQueue(QueueType::Graphics);
 
