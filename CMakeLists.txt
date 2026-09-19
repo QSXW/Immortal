@@ -34,7 +34,6 @@ add_subdirectory(HLSL)
 
 if (IMMORTAL_BUILD_SAMPLES)
     add_subdirectory(Samples/UnitTest)
-    add_subdirectory(Samples/MediaTest)
     add_subdirectory(Samples/ScriptBenchmark)
     add_subdirectory(Samples/RawExtractor)
     add_subdirectory(Samples/ImGuiExample)
