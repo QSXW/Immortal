@@ -13,6 +13,7 @@
 #include "TimelineCommandBuffer.h"
 #include "TimelineCommandPool.h"
 #include "Submitter.h"
+#include "DescriptorHeap.h"
 
 #include <queue>
 #include <future>
@@ -1401,6 +1402,21 @@ public:
 
     VkResult AllocateDescriptorSet(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSets);
 
+    bool IsDescriptorHeapEnabled() const { return descriptorHeapEnabled; }
+
+    bool IsBufferDeviceAddressEnabled() const { return bufferDeviceAddressEnabled; }
+
+    const VkPhysicalDeviceDescriptorHeapPropertiesEXT &GetDescriptorHeapProperties() const { return descriptorHeapProperties; }
+
+    const DescriptorHeapFunctions &GetDescriptorHeapFunctions() const { return descriptorHeapFunctions; }
+
+    uint32_t GetDescriptorHeapStride(bool sampler) const { return descriptorHeapPools[sampler]->GetStride(); }
+
+    DescriptorHeapAllocationRef AllocateHeapDescriptors(bool sampler, uint32_t count)
+    {
+        return descriptorHeapPools[sampler]->Allocate(count);
+    }
+
     void FreeDescriptorSet(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSets, uint32_t size = 1);
 
     void FreeDescriptorSet(VkDescriptorSetLayout layout, VkDescriptorSet descriptorSet)
@@ -1518,6 +1534,14 @@ public:
     }
 
 protected:
+    void RequestDescriptorHeapFeatures();
+
+    bool descriptorHeapEnabled = false;
+    bool bufferDeviceAddressEnabled = false;
+    VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptorHeapProperties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT };
+    DescriptorHeapFunctions descriptorHeapFunctions;
+    std::array<std::unique_ptr<DescriptorHeapPool>, 2> descriptorHeapPools;
+
     PhysicalDevice *physicalDevice;
 
     VkAllocationCallbacks allocationCallbacks;

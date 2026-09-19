@@ -9,6 +9,17 @@ namespace Immortal
 static inline VkDescriptorSetLayoutBinding GetDescriptorSetLayout(spirv_cross::CompilerGLSL *glsl, spirv_cross::Resource &resource, VkDescriptorType descriptorType)
 {
 	spirv_cross::SPIRType type = glsl->get_type(resource.type_id);
+    if (type.image.dim == spv::DimBuffer)
+    {
+        if (descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+        {
+            descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
+        }
+        else if (descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+        {
+            descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+        }
+    }
 	VkDescriptorSetLayoutBinding binding = {
 		.binding            = glsl->get_decoration(resource.id, spv::DecorationBinding),
 		.descriptorType     = descriptorType,

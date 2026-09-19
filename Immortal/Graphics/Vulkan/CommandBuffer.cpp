@@ -9,6 +9,9 @@
 #include "Texture.h"
 #include "QueryPool.h"
 
+#include <algorithm>
+#include <stdexcept>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -166,6 +169,7 @@ void CommandBuffer::Destroy(CommandPool *commandPool)
     {
         commandPool->Release(&handle, 1);
         handle = VK_NULL_HANDLE;
+        retainedHeapAllocations.clear();
     }
 }
 
@@ -188,7 +192,13 @@ VkResult CommandBuffer::Begin(VkCommandBufferUsageFlags flags, CommandBuffer *pr
     beginInfo.flags            = flags;
     beginInfo.pInheritanceInfo = pInheritanceInfo;
 
-    return vkBeginCommandBuffer(handle, &beginInfo);
+    const VkResult result = vkBeginCommandBuffer(handle, &beginInfo);
+    if (result == VK_SUCCESS)
+    {
+        retainedHeapAllocations.clear();
+        pipeline = nullptr;
+    }
+    return result;
 }
 
 void CommandBuffer::End()
@@ -208,7 +218,13 @@ void CommandBuffer::Reset()
 	state = State::Initial;
 
     VkCommandBufferResetFlags flags = VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT;
-	Check(ResetCommandBuffer(flags));
+    const VkResult result = ResetCommandBuffer(flags);
+    Check(result);
+    if (result == VK_SUCCESS)
+    {
+        retainedHeapAllocations.clear();
+        pipeline = nullptr;
+    }
 }
 
 void CommandBuffer::Begin()
@@ -256,6 +272,23 @@ void CommandBuffer::SetPipeline(SuperPipeline *_pipeline)
 void CommandBuffer::SetDescriptorSet(SuperDescriptorSet *_descriptorSet)
 {
 	DescriptorSet *descriptorSet = InterpretAs<DescriptorSet>(_descriptorSet);
+
+    if (pipeline->UsesDescriptorHeap() != descriptorSet->UsesDescriptorHeap())
+    {
+        throw std::runtime_error("Vulkan pipeline and descriptor set use incompatible binding modes");
+    }
+    if (pipeline->UsesDescriptorHeap())
+    {
+        for (const auto &allocation : descriptorSet->GetHeapAllocations())
+        {
+            if (std::find(retainedHeapAllocations.begin(), retainedHeapAllocations.end(), allocation) == retainedHeapAllocations.end())
+            {
+                retainedHeapAllocations.push_back(allocation);
+            }
+        }
+        descriptorSet->BindDescriptorHeaps(handle, pipeline->GetHeapPushOffset());
+        return;
+    }
 
     VkDescriptorSet descriptorSets[] = { *descriptorSet };
 	BindDescriptorSets(pipeline->GetBindPoint(), pipeline->GetPipelineLayout(), 0, 1, descriptorSets, 0, nullptr);
@@ -319,6 +352,18 @@ void CommandBuffer::SetBlendFactor(const float factor[4])
 
 void CommandBuffer::PushConstants(ShaderStage stage, const void *pData, uint32_t size, uint32_t offset)
 {
+    if (pipeline->UsesDescriptorHeap())
+    {
+        if (uint64_t(offset) + size > pipeline->GetHeapPushOffset())
+        {
+            throw std::out_of_range("Vulkan push constants overlap descriptor heap offsets");
+        }
+        VkPushDataInfoEXT push{ VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT };
+        push.offset = offset;
+        push.data = { pData, size };
+        commandPool->GetAddress<Device>()->GetDescriptorHeapFunctions().pushData(handle, &push);
+        return;
+    }
 	PushConstants(pipeline->GetPipelineLayout(), CAST(stage), offset, size, pData);
 }
 

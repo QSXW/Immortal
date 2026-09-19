@@ -138,7 +138,8 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
     }
     if (IsEnabled(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
     {
-        physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceBufferDeviceAddressFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR);
+        auto features = physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceBufferDeviceAddressFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR);
+        bufferDeviceAddressEnabled = features->bufferDeviceAddress == VK_TRUE;
     }
     if (IsEnabled(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME))
     {
@@ -166,6 +167,8 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
 		extension->primitiveFragmentShadingRateMeshShader = VK_FALSE;
     }
 
+    RequestDescriptorHeapFeatures();
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.pNext                   = physicalDevice->LastRequestedExtensionFeature;
@@ -176,6 +179,12 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
     createInfo.pEnabledFeatures        = &physicalDevice->RequestedFeatures;
 
     Check(physicalDevice->CreateDevice(&createInfo, &handle));
+
+    if (descriptorHeapEnabled && !descriptorHeapFunctions.Load(handle))
+    {
+        descriptorHeapEnabled = false;
+        LOG::WARN("Vulkan descriptor heap entry points unavailable; using descriptor sets");
+    }
 
     queues.resize(propsCount);
     for (uint32_t queueFamilyIndex = 0U; queueFamilyIndex < propsCount; queueFamilyIndex++)
@@ -200,12 +209,23 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
     allocatorInfo.pVulkanFunctions     = &vmaVulkanFunc;
     allocatorInfo.pAllocationCallbacks = VK_NULL_HANDLE;
 
-    if (IsEnabled(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
+    if (bufferDeviceAddressEnabled)
     {
         allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     }
 
     Check(vmaCreateAllocator(&allocatorInfo, &memoryAllocator));
+
+    if (descriptorHeapEnabled)
+    {
+        descriptorHeapPools[0] = std::make_unique<DescriptorHeapPool>(this, false);
+        descriptorHeapPools[1] = std::make_unique<DescriptorHeapPool>(this, true);
+        LOG::INFO("Vulkan resource binding: VK_EXT_descriptor_heap");
+    }
+    else
+    {
+        LOG::INFO("Vulkan resource binding: descriptor sets");
+    }
 
     semaphorePool = new SemaphorePool(this);
 
@@ -262,6 +282,11 @@ Device::~Device()
     }
 
     descriptorPool.Reset();
+
+    for (auto &pool : descriptorHeapPools)
+    {
+        pool.reset();
+    }
 
     if (memoryAllocator != VK_NULL_HANDLE)
     {
@@ -519,6 +544,65 @@ VkResult Device::AllocateDescriptorSet(const VkDescriptorSetLayout *pDescriptorS
 void Device::FreeDescriptorSet(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSets, uint32_t size)
 {
     descriptorPool->Free(layout, pDescriptorSets, size);
+}
+
+void Device::RequestDescriptorHeapFeatures()
+{
+    const bool extendedFlags = IsExtensionSupported("VK_KHR_extended_flags");
+    const bool maintenance5 = IsExtensionSupported(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+    if (!IsExtensionSupported(VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME) || (!extendedFlags && !maintenance5))
+    {
+        return;
+    }
+
+    VkPhysicalDeviceMaintenance5FeaturesKHR maintenanceFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
+    VkPhysicalDeviceBufferDeviceAddressFeatures addressFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+    VkPhysicalDeviceDescriptorHeapFeaturesEXT heapFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT };
+    heapFeatures.pNext = &addressFeatures;
+    addressFeatures.pNext = !extendedFlags ? &maintenanceFeatures : nullptr;
+    VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    features.pNext = &heapFeatures;
+    physicalDevice->GetFeatures2(&features);
+    if (!heapFeatures.descriptorHeap || !addressFeatures.bufferDeviceAddress || (!extendedFlags && !maintenanceFeatures.maintenance5))
+    {
+        return;
+    }
+
+    VkPhysicalDeviceProperties2 properties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    properties.pNext = &descriptorHeapProperties;
+    physicalDevice->GetProperties2(&properties);
+    if (descriptorHeapProperties.maxPushDataSize < 2 * sizeof(uint32_t))
+    {
+        return;
+    }
+
+    auto enableExtension = [this](const char *name) {
+        if (!IsEnabled(name))
+        {
+            enabledExtensions.push_back(name);
+        }
+    };
+    enableExtension(VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME);
+    if (extendedFlags)
+    {
+        enableExtension("VK_KHR_extended_flags");
+    }
+    else
+    {
+        enableExtension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+        physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceMaintenance5FeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR)->maintenance5 = VK_TRUE;
+    }
+    if (IsExtensionSupported(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
+    {
+        enableExtension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+    }
+    physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceBufferDeviceAddressFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)->bufferDeviceAddress = VK_TRUE;
+    auto requested = physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceDescriptorHeapFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT);
+    requested->descriptorHeap = VK_TRUE;
+    requested->descriptorHeapCaptureReplay = VK_FALSE;
+    bufferDeviceAddressEnabled = true;
+    descriptorHeapEnabled = true;
+    // Legacy set/binding mappings do not require enabling shaderUntypedPointers.
 }
 
 }

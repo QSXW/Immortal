@@ -181,5 +181,21 @@ VkDescriptorImageInfo Texture::GetStorageDescriptorInfo(uint32_t mipLevel) const
 	};
 }
 
+VkImageViewCreateInfo Texture::GetStorageViewCreateInfo(uint32_t mipLevel) const
+{
+    VkImageViewCreateInfo info = view.GetCreateInfo();
+    info.subresourceRange.baseMipLevel = (std::min)(mipLevel, GetMipLevels() ? GetMipLevels() - 1 : 0u);
+    info.subresourceRange.levelCount = 1;
+    if (GetType() == VK_IMAGE_TYPE_1D)
+    {
+        info.viewType = GetArrayLayers() > 1 ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D;
+    }
+    else if (GetType() == VK_IMAGE_TYPE_2D)
+    {
+        info.viewType = GetArrayLayers() > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    }
+    return info;
+}
+
 }
 }

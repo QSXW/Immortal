@@ -2,6 +2,8 @@
 #include "Device.h"
 #include "Texture.h"
 
+#include <stdexcept>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -66,6 +68,7 @@ Sampler::Sampler(Device *device, Filter filter, AddressMode addressMode, Compare
         createInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
     }
 
+    ConstructHeapDescriptor(createInfo);
     Check(device->Create(&createInfo, &handle));
 }
 
@@ -73,7 +76,23 @@ Sampler::Sampler(Device *device, const VkSamplerCreateInfo *pCreateInfo) :
     Handle{},
     device{ device }
 {
+    ConstructHeapDescriptor(*pCreateInfo);
     Check(device->Create(pCreateInfo, &handle));
+}
+
+void Sampler::ConstructHeapDescriptor(const VkSamplerCreateInfo &createInfo)
+{
+    if (device->IsDescriptorHeapEnabled())
+    {
+        // Encode while the complete create info (including its pNext chain)
+        // is alive. Descriptor sets can copy the resulting opaque bytes.
+        heapDescriptor.resize(size_t(device->GetDescriptorHeapProperties().samplerDescriptorSize));
+        const VkHostAddressRangeEXT destination{ heapDescriptor.data(), heapDescriptor.size() };
+        if (device->GetDescriptorHeapFunctions().writeSamplers(*device, 1, &createInfo, &destination) != VK_SUCCESS)
+        {
+            throw std::runtime_error("Failed to encode a Vulkan heap sampler descriptor");
+        }
+    }
 }
 
 Sampler::~Sampler()

@@ -49,6 +49,8 @@ public:
 	/** Single-mip cube/array view for storage (IBL prefilter UAV). Lazily cached. */
 	VkDescriptorImageInfo GetStorageDescriptorInfo(uint32_t mipLevel) const;
 
+    VkImageViewCreateInfo GetStorageViewCreateInfo(uint32_t mipLevel) const;
+
     uint32_t GetArrayLayers() const
 	{
 		return Image::GetArrayLayers();

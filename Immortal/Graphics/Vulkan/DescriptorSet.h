@@ -10,6 +10,7 @@
 #include "Graphics/Texture.h"
 #include "Graphics/TextureView.h"
 #include "Graphics/Sampler.h"
+#include "DescriptorHeap.h"
 
 #include <vector>
 
@@ -46,6 +47,10 @@ public:
 
 	virtual void Set(uint32_t slot, SuperSampler *sampler) override;
 
+    bool UsesDescriptorHeap() const { return bool(heapDescriptors[0]); }
+    const std::array<DescriptorHeapAllocationRef, 2> &GetHeapAllocations() const { return heapDescriptors; }
+    void BindDescriptorHeaps(VkCommandBuffer commandBuffer, uint32_t pushOffset) const;
+
     void Swap(DescriptorSet &other)
     {
         Handle::Swap(other);
@@ -54,10 +59,20 @@ public:
         std::swap(descriptorTypes, other.descriptorTypes);
         std::swap(writeDescriptorSets, other.writeDescriptorSets);
         std::swap(descriptorUpdateTemplate, other.descriptorUpdateTemplate);
+        std::swap(heapDescriptors, other.heapDescriptors);
+        std::swap(heapDescriptorIndices, other.heapDescriptorIndices);
     }
 
 protected:
 	bool GetDescriptorType(uint32_t slot, VkDescriptorType *type) const;
+
+    DescriptorHeapAllocation &GetWritableHeap(bool sampler);
+    void WriteHeapResource(uint32_t slot, const VkResourceDescriptorInfoEXT &resource);
+    void WriteHeapBuffer(uint32_t slot, VkDescriptorType type, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, VkFormat format = VK_FORMAT_UNDEFINED);
+    void WriteHeapImage(uint32_t slot, VkDescriptorType type, const VkImageViewCreateInfo &view, VkImageLayout layout);
+
+    std::array<DescriptorHeapAllocationRef, 2> heapDescriptors;
+    std::vector<uint32_t> heapDescriptorIndices;
 
     Device *device{ nullptr };
 

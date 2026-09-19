@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DescriptorHeap.h"
+
 #include "Common.h"
 #include "Handle.h"
 #include "Buffer.h"
@@ -1326,6 +1328,7 @@ protected:
         std::swap(count, other.count);
         std::swap(state, other.state);
         std::swap(level, other.level);
+        std::swap(retainedHeapAllocations, other.retainedHeapAllocations);
     }
 
 protected:
@@ -1337,7 +1340,9 @@ protected:
 
     VkCommandBufferLevel level;
 
-    Pipeline *pipeline;
+    Pipeline *pipeline = nullptr;
+
+    std::vector<DescriptorHeapAllocationRef> retainedHeapAllocations;
 
     LightArray<ImageBarrier> colorImageBarriers;
 

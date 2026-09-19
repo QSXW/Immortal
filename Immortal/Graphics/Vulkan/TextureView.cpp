@@ -129,13 +129,14 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
     };
 	if (HasViewUsage(supportedUsage, ViewUsage::ShaderRead))
 	{
+        sampledCreateInfo = createInfo;
 		Check(device->Create(&createInfo, &handle));
 		AddSupportedUsage(ViewUsage::ShaderRead);
 	}
 
 	if (HasViewUsage(supportedUsage, ViewUsage::ShaderWrite))
     {
-        VkImageViewCreateInfo storageCreateInfo = createInfo;
+        storageCreateInfo = createInfo;
         storageCreateInfo.viewType = GetStorageViewType(texture, GetArrayLayerCount());
         storageCreateInfo.subresourceRange.levelCount = 1;
         Check(device->Create(&storageCreateInfo, &storageHandle));

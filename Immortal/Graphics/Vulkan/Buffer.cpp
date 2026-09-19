@@ -113,7 +113,7 @@ void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
     createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     createInfo.size        = GetSize();
 
-    if (device->IsEnabled(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
+    if (device->IsBufferDeviceAddressEnabled())
     {
         createInfo.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     }

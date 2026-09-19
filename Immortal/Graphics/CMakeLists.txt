@@ -185,6 +185,9 @@ set(VULKAN_FILES
    QueryPool.cpp
    QueryPool.h
    Descriptor.h
+   DescriptorHeap.cpp
+   DescriptorHeap.h
+   DescriptorHeapExtension.h
    DescriptorPool.cpp
    DescriptorPool.h
    DescriptorSet.cpp

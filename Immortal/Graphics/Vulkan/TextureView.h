@@ -45,7 +45,15 @@ public:
 
     VkDescriptorImageInfo GetDescriptorInfo(VkDescriptorType descriptorType) const;
 
+    const VkImageViewCreateInfo &GetCreateInfo(VkDescriptorType type) const
+    {
+        return type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ? storageCreateInfo : sampledCreateInfo;
+    }
+
 private:
+    VkImageViewCreateInfo sampledCreateInfo{};
+    VkImageViewCreateInfo storageCreateInfo{};
+
     Device *device;
 
     VkImageView storageHandle;

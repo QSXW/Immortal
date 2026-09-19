@@ -115,6 +115,7 @@ void ImageView::Instantiate(VkImageViewType viewType, uint32_t baseMipLevel, uin
     viewInfo.image            = *image;
     viewInfo.components       = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
 
+    createInfo = viewInfo;
     Check(device->Create(&viewInfo, &handle));
 }
 

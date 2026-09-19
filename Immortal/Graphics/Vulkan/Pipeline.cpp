@@ -4,6 +4,7 @@
 #include "Texture.h"
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 namespace Immortal
@@ -66,6 +67,12 @@ void Pipeline::ConstructPipelineLayout(const std::vector<VkDescriptorSetLayoutBi
 		bindDescriptorTypes[descriptorSetLayout.binding] = descriptorSetLayout.descriptorType;
     }
 
+    usesDescriptorHeap = ConstructDescriptorHeapLayout(descriptorSetLayoutBindings, pushConstantRanges);
+    if (usesDescriptorHeap)
+    {
+        return;
+    }
+
     VkDescriptorSetLayoutCreateInfo descriptorSetLayoutCreateInfo = {
         .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .pNext        = nullptr,
@@ -89,6 +96,78 @@ void Pipeline::ConstructPipelineLayout(const std::vector<VkDescriptorSetLayoutBi
 	    *device,
 	    &pipelineLayoutCreateInfo
     }.Swap(pipelineLayout);
+}
+
+bool Pipeline::ConstructDescriptorHeapLayout(const std::vector<VkDescriptorSetLayoutBinding> &bindings, const std::vector<VkPushConstantRange> &pushConstants)
+{
+    heapMappings.clear();
+    heapDescriptorCounts = {};
+    heapDescriptorIndices.assign(bindDescriptorTypes.size(), 0);
+    heapPushOffset = 0;
+    if (!device->IsDescriptorHeapEnabled())
+    {
+        return false;
+    }
+    uint64_t pushEnd = 0;
+    for (const auto &range : pushConstants)
+    {
+        pushEnd = (std::max)(pushEnd, uint64_t(range.offset) + range.size);
+    }
+    pushEnd = (pushEnd + 3) & ~uint64_t(3);
+    if (pushEnd + 2 * sizeof(uint32_t) > device->GetDescriptorHeapProperties().maxPushDataSize)
+    {
+        LOG::WARN("Vulkan pipeline has no push data space for heap offsets; using descriptor sets");
+        return false;
+    }
+    heapPushOffset = uint32_t(pushEnd);
+    for (const auto &binding : bindings)
+    {
+        // The public descriptor API supplies separate images and samplers.
+        // Preserve the legacy path for layouts outside that interface.
+        if (!binding.descriptorCount || binding.pImmutableSamplers ||
+            binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+            binding.descriptorType > VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
+        {
+            LOG::WARN("Vulkan descriptor layout requires the descriptor set path");
+            return false;
+        }
+        const bool sampler = binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER;
+        const uint32_t stride = device->GetDescriptorHeapStride(sampler);
+        auto &count = heapDescriptorCounts[sampler];
+        const uint64_t nextCount = uint64_t(count) + binding.descriptorCount;
+        if (nextCount * stride > (std::numeric_limits<uint32_t>::max)())
+        {
+            return false;
+        }
+        heapDescriptorIndices[binding.binding] = count;
+        VkDescriptorSetAndBindingMappingEXT mapping{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT };
+        mapping.descriptorSet = 0;
+        mapping.firstBinding = binding.binding;
+        mapping.bindingCount = 1;
+        mapping.resourceMask = VK_SPIRV_RESOURCE_TYPE_ALL_EXT;
+        mapping.source = VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT;
+        mapping.sourceData.pushIndex.heapOffset = count * stride;
+        mapping.sourceData.pushIndex.pushOffset = heapPushOffset + (sampler ? sizeof(uint32_t) : 0);
+        // Push the allocation's byte offset, so page padding and reservations
+        // do not need to be baked into the pipeline or shader.
+        mapping.sourceData.pushIndex.heapIndexStride = 1;
+        mapping.sourceData.pushIndex.heapArrayStride = stride;
+        heapMappings.push_back(mapping);
+        count = uint32_t(nextCount);
+    }
+    return true;
+}
+
+void Pipeline::MapHeapShaderStage(VkPipelineShaderStageCreateInfo &stage, VkShaderDescriptorSetAndBindingMappingInfoEXT &mappingInfo) const
+{
+    if (usesDescriptorHeap)
+    {
+        mappingInfo.sType = VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT;
+        mappingInfo.pNext = stage.pNext;
+        mappingInfo.mappingCount = uint32_t(heapMappings.size());
+        mappingInfo.pMappings = heapMappings.data();
+        stage.pNext = &mappingInfo;
+    }
 }
 
 GraphicsPipeline::GraphicsPipeline(Device *device) :
@@ -121,7 +200,7 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
 
     std::vector<VkPushConstantRange> pushConstantRanges;
 	std::vector<VkDescriptorSetLayoutBinding> descriptorSetLayoutBindings;
-	VkPipelineShaderStageModuleIdentifierCreateInfoEXT pipelineShaderStageModuleIdentifierCreateInfos[2] = {};
+    std::vector<VkPipelineShaderStageModuleIdentifierCreateInfoEXT> pipelineShaderStageModuleIdentifierCreateInfos(shaderCount);
 
     bool isShaderModuleIdentifierEnabled = false;
     Shader **ppShader = (Shader **)(_ppShader);
@@ -160,6 +239,12 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
     }
 
     ConstructPipelineLayout(descriptorSetLayoutBindings, pushConstantRanges);
+
+    std::vector<VkShaderDescriptorSetAndBindingMappingInfoEXT> heapMappingInfos(shaderCount);
+    for (size_t i = 0; i < shaderCount; i++)
+    {
+        MapHeapShaderStage(stageCreateInfo[i], heapMappingInfos[i]);
+    }
 
     std::vector<VkVertexInputAttributeDescription> vertexInputAttributeDescriptions;
     vertexInputAttributeDescriptions.reserve(description.Size());
@@ -362,7 +447,7 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
         .pDepthStencilState  = &depthStencilStateCreateInfo,
         .pColorBlendState    = &colorBlendStateCreateInfo,
         .pDynamicState       = &dynamicStateCreateInfo,
-        .layout              = pipelineLayout,
+        .layout              = usesDescriptorHeap ? VK_NULL_HANDLE : VkPipelineLayout(pipelineLayout),
         .renderPass          = VK_NULL_HANDLE,
         .subpass             = 0,
         .basePipelineHandle  = VK_NULL_HANDLE,
@@ -374,6 +459,14 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
 		createInfo.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
     }
 
+    VkPipelineCreateFlags2CreateInfoKHR heapFlags{ VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR };
+    if (usesDescriptorHeap)
+    {
+        heapFlags.flags = VkPipelineCreateFlags2KHR(createInfo.flags) | VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
+        heapFlags.pNext = createInfo.pNext;
+        createInfo.pNext = &heapFlags;
+    }
+
     VkResult result = device->CreatePipelines(pipelineCache, 1, &createInfo, &handle);
     if (result == VK_PIPELINE_COMPILE_REQUIRED_EXT)
     {
@@ -382,8 +475,10 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
 			Shader *shader = ppShader[i];
 			shader->ConstructShaderModule();
 			shader->GetPipelineShaderStageCreateInfo(&stageCreateInfo[i], nullptr);
+            MapHeapShaderStage(stageCreateInfo[i], heapMappingInfos[i]);
 		}
 		createInfo.flags = {};
+        heapFlags.flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
 		result = device->CreatePipelines(pipelineCache, 1, &createInfo, &handle);
     }
 	Check(result);
@@ -400,12 +495,15 @@ ComputePipeline::ComputePipeline(Device *device, Shader *shader) :
 	VkPipelineShaderStageModuleIdentifierCreateInfoEXT shaderStageModuleIdentifierCreateInfo{};
 	shader->GetPipelineShaderStageCreateInfo(&shaderStageCreateInfo, &shaderStageModuleIdentifierCreateInfo);
 
+    VkShaderDescriptorSetAndBindingMappingInfoEXT heapMappingInfo{};
+    MapHeapShaderStage(shaderStageCreateInfo, heapMappingInfo);
+
     VkComputePipelineCreateInfo createInfo{
         .sType              = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .pNext              = nullptr,
         .flags              = {},
         .stage              = shaderStageCreateInfo,
-        .layout             = pipelineLayout,
+        .layout             = usesDescriptorHeap ? VK_NULL_HANDLE : VkPipelineLayout(pipelineLayout),
         .basePipelineHandle = VK_NULL_HANDLE,
         .basePipelineIndex  = 0,
     };
@@ -415,12 +513,21 @@ ComputePipeline::ComputePipeline(Device *device, Shader *shader) :
 		createInfo.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
     }
 
+    VkPipelineCreateFlags2CreateInfoKHR heapFlags{ VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR };
+    if (usesDescriptorHeap)
+    {
+        heapFlags.flags = VkPipelineCreateFlags2KHR(createInfo.flags) | VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
+        createInfo.pNext = &heapFlags;
+    }
+
     VkResult result = device->CreatePipelines(pipelineCache, 1, &createInfo, &handle);
 	if (result == VK_PIPELINE_COMPILE_REQUIRED_EXT)
     {
 		createInfo.flags = {};
+        heapFlags.flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
 		shader->ConstructShaderModule();
 		shader->GetPipelineShaderStageCreateInfo(&createInfo.stage, nullptr);
+        MapHeapShaderStage(createInfo.stage, heapMappingInfo);
 		result = device->CreatePipelines(pipelineCache, 1, &createInfo, &handle);
     }
 	Check(result);

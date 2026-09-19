@@ -7,6 +7,9 @@
 #include "TextureView.h"
 #include "Sampler.h"
 
+#include <stdexcept>
+#include <cstring>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -21,10 +24,18 @@ DescriptorSet::DescriptorSet(Device *device, Pipeline *pipeline) :
         return;
     }
 
-    descriptorSetLayout = pipeline->GetDescriptorSetLayout();
-    Check(device->AllocateDescriptorSet(&descriptorSetLayout, &handle));
-
     descriptorTypes = pipeline->GetDescriptorTypes();
+    if (pipeline->UsesDescriptorHeap())
+    {
+        heapDescriptorIndices = pipeline->GetHeapDescriptorIndices();
+        heapDescriptors[0] = device->AllocateHeapDescriptors(false, pipeline->GetHeapDescriptorCount(false));
+        heapDescriptors[1] = device->AllocateHeapDescriptors(true, pipeline->GetHeapDescriptorCount(true));
+    }
+    else
+    {
+        descriptorSetLayout = pipeline->GetDescriptorSetLayout();
+        Check(device->AllocateDescriptorSet(&descriptorSetLayout, &handle));
+    }
 }
 
 DescriptorSet::~DescriptorSet()
@@ -87,6 +98,11 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 	}
 
 	Buffer *buffer = InterpretAs<Buffer>(_buffer);
+    if (UsesDescriptorHeap())
+    {
+        WriteHeapBuffer(slot, descriptorType, *buffer, buffer->GetOffset(), buffer->GetSize());
+        return;
+    }
     VkDescriptorBufferInfo descriptorBufferInfo = {
         .buffer = *buffer,
 	    .offset = buffer->GetOffset(),
@@ -134,6 +150,11 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 	}
 	VkBufferView texelBufferView = view->GetTexelBufferView();
 	const VkDescriptorBufferInfo &bufferInfo = view->GetDescriptorInfo();
+    if (UsesDescriptorHeap())
+    {
+        WriteHeapBuffer(slot, descriptorType, bufferInfo.buffer, bufferInfo.offset, bufferInfo.range, view->GetFormat());
+        return;
+    }
 
 	VkWriteDescriptorSet writeDescriptorSet{
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -161,6 +182,18 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 	}
 
 	Texture *texture = InterpretAs<Texture>(_texture);
+    if (UsesDescriptorHeap())
+    {
+        if (descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+        {
+            WriteHeapImage(slot, descriptorType, texture->GetStorageViewCreateInfo(0), VK_IMAGE_LAYOUT_GENERAL);
+        }
+        else
+        {
+            WriteHeapImage(slot, descriptorType, texture->GetImageView().GetCreateInfo(), texture->GetLayout());
+        }
+        return;
+    }
     VkDescriptorImageInfo descriptorImageInfo = {
         .sampler     = VK_NULL_HANDLE,
 		.imageView   = texture->GetImageView(),
@@ -200,6 +233,11 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 		return;
 	}
 	VkDescriptorImageInfo descriptorImageInfo = view->GetDescriptorInfo(descriptorType);
+    if (UsesDescriptorHeap())
+    {
+        WriteHeapImage(slot, descriptorType, view->GetCreateInfo(descriptorType), descriptorImageInfo.imageLayout);
+        return;
+    }
 
 	VkWriteDescriptorSet writeDescriptorSet{
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -233,6 +271,11 @@ void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mi
 	}
 	const uint32_t maxMip = texture->GetMipLevels() > 0u ? (uint32_t)texture->GetMipLevels() - 1u : 0u;
 	const uint32_t mip = mipSlice > maxMip ? maxMip : mipSlice;
+    if (UsesDescriptorHeap())
+    {
+        WriteHeapImage(slot, descriptorType, texture->GetStorageViewCreateInfo(mip), VK_IMAGE_LAYOUT_GENERAL);
+        return;
+    }
 	VkDescriptorImageInfo imageInfo = texture->GetStorageDescriptorInfo(mip);
 
 	VkWriteDescriptorSet writeDescriptorSet{
@@ -261,6 +304,19 @@ void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
 	}
 
 	Sampler *sampler = InterpretAs<Sampler>(_sampler);
+    if (UsesDescriptorHeap())
+    {
+        auto &allocation = GetWritableHeap(true);
+        const auto destination = allocation.GetDescriptor(heapDescriptorIndices[slot]);
+        const auto &descriptor = sampler->GetHeapDescriptor();
+        if (descriptor.empty() || descriptor.size() > destination.size)
+        {
+            throw std::runtime_error("Invalid Vulkan heap sampler descriptor");
+        }
+        std::memcpy(destination.address, descriptor.data(), descriptor.size());
+        allocation.Flush();
+        return;
+    }
     VkDescriptorImageInfo descriptorImageInfo = {
         .sampler     = *sampler,
 		.imageView   = VK_NULL_HANDLE,
@@ -281,6 +337,73 @@ void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
     };
 
     device->UpdateDescriptorSets(1, &writeDescriptorSet, 0, nullptr);
+}
+
+DescriptorHeapAllocation &DescriptorSet::GetWritableHeap(bool sampler)
+{
+    auto &allocation = heapDescriptors[sampler];
+    if (allocation.use_count() != 1)
+    {
+        auto replacement = device->AllocateHeapDescriptors(sampler, allocation->count);
+        replacement->CopyFrom(*allocation);
+        allocation = std::move(replacement);
+    }
+    return *allocation;
+}
+
+void DescriptorSet::WriteHeapResource(uint32_t slot, const VkResourceDescriptorInfoEXT &resource)
+{
+    auto &allocation = GetWritableHeap(false);
+    const auto destination = allocation.GetDescriptor(heapDescriptorIndices[slot]);
+    const VkResult result = device->GetDescriptorHeapFunctions().writeResources(*device, 1, &resource, &destination);
+    if (result != VK_SUCCESS)
+    {
+        throw std::runtime_error("Failed to write a Vulkan heap resource descriptor");
+    }
+    allocation.Flush();
+}
+
+void DescriptorSet::WriteHeapBuffer(uint32_t slot, VkDescriptorType type, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, VkFormat format)
+{
+    VkDeviceAddressRangeEXT address{ device->GetBufferAddress(buffer) + offset, size };
+    VkResourceDescriptorInfoEXT resource{ VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT };
+    resource.type = type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER :
+                    type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : type;
+    VkTexelBufferDescriptorInfoEXT texel{ VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT };
+    if (IsTexelBufferDescriptor(type))
+    {
+        texel.format = format;
+        texel.addressRange = address;
+        resource.data.pTexelBuffer = &texel;
+    }
+    else
+    {
+        resource.data.pAddressRange = &address;
+    }
+    WriteHeapResource(slot, resource);
+}
+
+void DescriptorSet::WriteHeapImage(uint32_t slot, VkDescriptorType type, const VkImageViewCreateInfo &view, VkImageLayout layout)
+{
+    VkImageDescriptorInfoEXT image{ VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT };
+    image.pView = &view;
+    image.layout = layout;
+    VkResourceDescriptorInfoEXT resource{ VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT };
+    resource.type = type;
+    resource.data.pImage = &image;
+    WriteHeapResource(slot, resource);
+}
+
+void DescriptorSet::BindDescriptorHeaps(VkCommandBuffer commandBuffer, uint32_t pushOffset) const
+{
+    const auto &functions = device->GetDescriptorHeapFunctions();
+    functions.bindResources(commandBuffer, &heapDescriptors[0]->GetBindInfo());
+    functions.bindSamplers(commandBuffer, &heapDescriptors[1]->GetBindInfo());
+    const uint32_t offsets[]{ heapDescriptors[0]->offset, heapDescriptors[1]->offset };
+    VkPushDataInfoEXT push{ VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT };
+    push.offset = pushOffset;
+    push.data = { offsets, sizeof(offsets) };
+    functions.pushData(commandBuffer, &push);
 }
 
 }

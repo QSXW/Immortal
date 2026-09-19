@@ -32,14 +32,19 @@ public:
     void Instantiate(VkImageViewType viewType, uint32_t baseMipLevel, uint32_t baseArrayLevel, uint32_t mipLevels, uint32_t arrayLayers);
 
 public:
+    const VkImageViewCreateInfo &GetCreateInfo() const { return createInfo; }
+
     void Swap(ImageView &other)
     {
         Handle::Swap(other);
 		std::swap(device, other.device);
         std::swap(image,  other.image);
+        std::swap(createInfo, other.createInfo);
     }
 
 protected:
+    VkImageViewCreateInfo createInfo{};
+
     Device *device;
 
     Image *image;
