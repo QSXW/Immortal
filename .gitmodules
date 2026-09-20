@@ -50,3 +50,6 @@
 [submodule "3rdparty/gpr"]
 	path = 3rdparty/gpr
 	url = https://github.com/gopro/gpr.git
+[submodule "3rdparty/nv-codec-headers"]
+	path = 3rdparty/nv-codec-headers
+	url = https://github.com/FFmpeg/nv-codec-headers.git
