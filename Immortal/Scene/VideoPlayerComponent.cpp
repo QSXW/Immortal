@@ -161,6 +161,16 @@ static bool IsValidAudioSpec(const Vision::AudioFormatSpec &spec)
 	return spec.sampleRate > 0 && spec.numChannel > 0 && spec.format != Format::None;
 }
 
+static bool AreAudioSpecsEqual(
+	const Vision::AudioFormatSpec &left,
+	const Vision::AudioFormatSpec &right)
+{
+	return left.layout == right.layout &&
+		Format::ValueType(left.format) == Format::ValueType(right.format) &&
+		left.sampleRate == right.sampleRate &&
+		left.numChannel == right.numChannel;
+}
+
 static void SetClock(FfplayClock &c, double pts, int serial)
 {
 	SetClockAt(c, pts, serial, SteadyTimeSeconds());
@@ -1243,9 +1253,17 @@ CodecError VideoPlayerContext::SwitchAudioTrackLocked(Vision::FFFormat *format, 
 			CreateAudioStream();
 		}
 	}
-	else if (IsValidAudioSpec(audioOutputSpec))
+	else
 	{
-		SetAudioOutputSpec(audioOutputSpec);
+		Vision::AudioFormatSpec outputSpec;
+		{
+			std::lock_guard lock{ sampleConverterMutex };
+			outputSpec = audioOutputSpec;
+		}
+		if (IsValidAudioSpec(outputSpec))
+		{
+			SetAudioOutputSpec(outputSpec);
+		}
 	}
 
 	if (!audioMixerMode)
@@ -1453,7 +1471,6 @@ int VideoPlayerContext::GetAudioOutputChannelCount() const
 
 void VideoPlayerContext::SetAudioOutputSpec(const Vision::AudioFormatSpec &outputSpec)
 {
-	audioOutputSpec = outputSpec;
 	audioOutputNumChannel.store(outputSpec.numChannel > 0 ? outputSpec.numChannel : 2);
 
 	auto decoder = audioDecoder.InterpretAs<Vision::FFCodec>();
@@ -1463,6 +1480,7 @@ void VideoPlayerContext::SetAudioOutputSpec(const Vision::AudioFormatSpec &outpu
 		// thread (if it is somehow waiting) can exit cleanly.
 		{
 			std::lock_guard lock{ sampleConverterMutex };
+			audioOutputSpec = outputSpec;
 			sampleConverter.Reset();
 		}
 		{
@@ -1475,11 +1493,15 @@ void VideoPlayerContext::SetAudioOutputSpec(const Vision::AudioFormatSpec &outpu
 	Vision::AudioFormatSpec inputSpec = decoder->GetAudioFormat();
 	{
 		std::lock_guard lock{ sampleConverterMutex };
-		if (inputSpec.layout != outputSpec.layout || inputSpec.format != outputSpec.format
-		    || inputSpec.sampleRate != outputSpec.sampleRate
-		    || inputSpec.numChannel != outputSpec.numChannel)
+		audioOutputSpec = outputSpec;
+		if (IsValidAudioSpec(outputSpec) &&
+			IsValidAudioSpec(inputSpec) &&
+			!AreAudioSpecsEqual(inputSpec, outputSpec))
 		{
-			if (!sampleConverter.SetOptions(outputSpec, inputSpec))
+			if (!sampleConverter.SetOptions(
+				outputSpec,
+				inputSpec,
+				Vision::AudioRemixPolicy::SpeakerFillUpmix))
 			{
 				CLOG_ERROR("Error when creating sampleConverter. Audio playing maybe corrupted!");
 			}
@@ -1508,6 +1530,65 @@ Picture VideoPlayerContext::ResampleAudioFrame(Picture &picture)
 	}
 
 	std::lock_guard lock{ sampleConverterMutex };
+	Vision::AudioFormatSpec outputSpec = audioOutputSpec;
+	if (mode == VideoPlayerMode::Playing && outputSpec.sampleRate > 0)
+	{
+		// The device keeps its fixed rate while the converter produces fewer
+		// or more samples for each source second. PCM timestamps stay in the
+		// source clock, including seek trimming and output-latency correction.
+		outputSpec.sampleRate = std::max(1,
+			(int)std::llround(outputSpec.sampleRate / playbackSpeed.load(std::memory_order_relaxed)));
+	}
+	const bool hasOutputSpec = IsValidAudioSpec(outputSpec);
+	auto decoder = audioDecoder.InterpretAs<Vision::FFCodec>();
+	const Vision::AudioFormatSpec inputSpec = decoder
+		? decoder->GetAudioFormat()
+		: Vision::AudioFormatSpec{};
+	const bool frameMatchesInputSpec = IsValidAudioSpec(inputSpec) &&
+		inputSpec.numChannel == static_cast<int>(picture.GetHeight()) &&
+		Format::ValueType(inputSpec.format) == Format::ValueType(picture.GetFormat()) &&
+		(picture.GetSampleRate() == 0 ||
+		 inputSpec.sampleRate == static_cast<int>(picture.GetSampleRate()));
+
+	if (!hasOutputSpec)
+	{
+		sampleConverter.Reset();
+		return picture;
+	}
+
+	if (!frameMatchesInputSpec)
+	{
+		// A stale matrix could make the device interpret the PCM frame with a
+		// different stride. Wait for the decoder to publish a usable layout.
+		sampleConverter.Reset();
+		return {};
+	}
+
+	const bool conversionRequired = !AreAudioSpecsEqual(inputSpec, outputSpec);
+	if (!conversionRequired)
+	{
+		sampleConverter.Reset();
+		return picture;
+	}
+
+	const bool converterMatchesFrame = sampleConverter &&
+		AreAudioSpecsEqual(sampleConverter.GetInputFormat(), inputSpec) &&
+		AreAudioSpecsEqual(sampleConverter.GetOutputFormat(), outputSpec);
+	if (!converterMatchesFrame)
+	{
+		// TrueHD may publish its final speaker order only on the first
+		// major-sync frame. Recreate the converter before consuming that
+		// frame so its matrix and packed stride match the decoded PCM.
+		if (!sampleConverter.SetOptions(
+			outputSpec,
+			inputSpec,
+			Vision::AudioRemixPolicy::SpeakerFillUpmix))
+		{
+			CLOG_ERROR("Error when rebuilding sampleConverter for decoded audio layout");
+			return {};
+		}
+	}
+
 	if (sampleConverter)
 	{
 		auto &outputAudioFormat = sampleConverter.GetOutputFormat();
@@ -1516,8 +1597,10 @@ Picture VideoPlayerContext::ResampleAudioFrame(Picture &picture)
 		{
 			return {};
 		}
-		Picture rescaledPicture = {(uint32_t) rescaledSampleWidth * outputAudioFormat.numChannel, 1, outputAudioFormat.format, true};
-		rescaledPicture.SetWidth(rescaledSampleWidth);
+		// Audio pictures keep samples in width and channels in height. A
+		// planar format needs one writable data plane for every channel.
+		Picture rescaledPicture{ rescaledSampleWidth, outputAudioFormat.numChannel,
+		                         outputAudioFormat.format, true };
 		if (sampleConverter.Convert(rescaledPicture, picture) && rescaledPicture.GetWidth() > 0)
 		{
 			rescaledPicture.SetSampleRate(outputAudioFormat.sampleRate);
@@ -1527,8 +1610,7 @@ Picture VideoPlayerContext::ResampleAudioFrame(Picture &picture)
 		}
 		return {};
 	}
-
-	return picture;
+	return {};
 }
 
 void VideoPlayerContext::SetAudioSeekTarget(MediaType type, int64_t pts, int packetSerial)
@@ -1621,7 +1703,7 @@ void VideoPlayerContext::CreateAudioStream()
 	auto audioFormat = audioDevice->GetFormat();
 	Vision::AudioFormatSpec outputSpec{
         .format     = audioFormat.format,
-		.layout     = Vision::GetLayoutFromMask(audioFormat.mask),
+		.layout     = Vision::GetLayoutFromMask(audioFormat.mask, audioFormat.channels),
         .sampleRate = audioFormat.sampleRate,
 		.numChannel = audioFormat.channels,
     };
@@ -1716,7 +1798,15 @@ void VideoPlayerContext::GetAudioPictures(CodedFrame &&codedFrame)
 				CreateAudioStream();
 				audioDeviceChanged = false;
 			}
-			audioFramesLegacy.enqueue(ResampleAudioFrame(picture));
+			Picture resampled = ResampleAudioFrame(picture);
+			if (!resampled || resampled.GetWidth() == 0 || resampled.GetFormat() == Format::None)
+			{
+				// A decoder can expose a TrueHD frame before its major-sync layout
+				// is available. ResampleAudioFrame intentionally waits for that
+				// layout; do not enqueue an empty sentinel as a normal audio frame.
+				continue;
+			}
+			audioFramesLegacy.enqueue(std::move(resampled));
 #if IMMORTAL_HAVE_VIDEO_PLAYER_STATISTIC
 			audioSize++;
 #endif
@@ -2370,9 +2460,14 @@ void VideoPlayerContext::HandleSeekInReadThread()
 		// swresample may retain delay-line samples from before the seek. Rebuild
 		// it now that the decoder is quiescent so no pre-seek audio can leak into
 		// the first frame at the new position.
-		if (IsValidAudioSpec(audioOutputSpec))
+		Vision::AudioFormatSpec outputSpec;
 		{
-			SetAudioOutputSpec(audioOutputSpec);
+			std::lock_guard lock{ sampleConverterMutex };
+			outputSpec = audioOutputSpec;
+		}
+		if (IsValidAudioSpec(outputSpec))
+		{
+			SetAudioOutputSpec(outputSpec);
 		}
 		else
 		{
