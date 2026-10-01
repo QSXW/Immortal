@@ -7,7 +7,9 @@
 #include "Memory/MemoryResource.h"
 #include "Math/Math.h"
 #include "Types.h"
+#include <cstddef>
 #include <functional>
+#include <vector>
 
 namespace Immortal
 {
@@ -28,6 +30,8 @@ public:
     friend class Picture;
     SL_SWAPPABLE(SharedPictureData)
 
+    static constexpr size_t kInlineDataPointers = 8;
+
 public:
 	SharedPictureData(Format format = Format::None, uint32_t width = 0, uint32_t height = 0, uint32_t stride = 0, bool allocate = false, MemoryResource *memoryResource = nullptr, std::initializer_list<PropertyType> &&types = {});
 
@@ -44,8 +48,14 @@ public:
     BaseProperty *GetProperty(PropertyType type) const;
 
 protected:
-    uint8_t                     *data[8];
-    uint32_t                     stride[8];
+    void SetDataCount(size_t count);
+
+    uint8_t                     *data[kInlineDataPointers];
+    uint32_t                    stride[kInlineDataPointers];
+    std::vector<uint8_t *>      extendedData;
+    std::vector<uint32_t>       extendedStride;
+    size_t                      dataCount;
+    uint8_t                     *nullData;
     Format                       format;
     uint32_t                     width;
     uint32_t                     height;
@@ -53,7 +63,7 @@ protected:
 	PictureFlags                 flags;
     int64_t                      timestamp;
 	Rational                     timebase;
-	Rational                     sampleAspectRatio;
+    Rational                     sampleAspectRatio;
     PictureMemoryType            memoryType;
 	ColorSpace                   colorSpace;
 	ColorTransferCharacteristic  trc;
@@ -96,7 +106,64 @@ public:
 
     auto &GetData(size_t index = 0) const
     {
-        return shared->data[index];
+        if (!shared->extendedData.empty())
+        {
+            return index < shared->extendedData.size()
+                ? shared->extendedData[index]
+                : shared->nullData;
+        }
+
+        return index < SharedPictureData::kInlineDataPointers
+            ? shared->data[index]
+            : shared->nullData;
+    }
+
+    // Returns a contiguous plane/channel pointer array, like
+    // AVFrame::extended_data. The pointers are borrowed from the owning
+    // Picture/AVFrame lifetime and must not be freed by the caller.
+    uint8_t **GetDataArray() const
+    {
+        return shared->extendedData.empty()
+            ? shared->data
+            : shared->extendedData.data();
+    }
+
+    uint8_t **GetExtendedData() const
+    {
+        return GetDataArray();
+    }
+
+    const uint8_t *const *GetConstDataArray() const
+    {
+        return reinterpret_cast<const uint8_t *const *>(GetDataArray());
+    }
+
+    const uint8_t *const *GetConstExtendedData() const
+    {
+        return GetConstDataArray();
+    }
+
+    size_t GetDataCount() const
+    {
+        if (!shared->extendedData.empty())
+        {
+            return shared->extendedData.size();
+        }
+
+        size_t count = shared->dataCount;
+        for (size_t i = 0; i < SharedPictureData::kInlineDataPointers; ++i)
+        {
+            if (shared->data[i])
+            {
+                count = std::max(count, i + 1);
+            }
+        }
+        return count;
+    }
+
+    void SetDataCount(size_t count) const
+    {
+        shared->SetDataCount(count);
     }
 
     auto &GetStride() const
@@ -106,13 +173,27 @@ public:
 
     auto &operator[](size_t index) const
     {
-        return shared->data[index];
+        return GetData(index);
     }
 
     template <class T>
     void SetDataAt(size_t index, const T *data)
     {
-        shared->data[index] = (uint8_t *)data;
+        if (index >= SharedPictureData::kInlineDataPointers &&
+            shared->extendedData.size() <= index)
+        {
+            shared->SetDataCount(index + 1);
+        }
+
+        if (!shared->extendedData.empty())
+        {
+            shared->extendedData[index] = (uint8_t *)data;
+        }
+        if (index < SharedPictureData::kInlineDataPointers)
+        {
+            shared->data[index] = (uint8_t *)data;
+        }
+        shared->dataCount = std::max(shared->dataCount, index + 1);
     }
 
     template <class T>
@@ -153,12 +234,41 @@ public:
 
     void SetStride(size_t index, uint32_t stride) const
     {
-        shared->stride[index] = stride;
+        if (index >= SharedPictureData::kInlineDataPointers &&
+            shared->extendedStride.size() <= index)
+        {
+            shared->SetDataCount(index + 1);
+        }
+
+        if (!shared->extendedStride.empty())
+        {
+            shared->extendedStride[index] = stride;
+        }
+        if (index < SharedPictureData::kInlineDataPointers)
+        {
+            shared->stride[index] = stride;
+        }
     }
 
     uint32_t GetStride(size_t index) const
     {
-        return shared->stride[index];
+        if (!shared->extendedStride.empty())
+        {
+            return index < shared->extendedStride.size()
+                ? shared->extendedStride[index]
+                : 0;
+        }
+
+        return index < SharedPictureData::kInlineDataPointers
+            ? shared->stride[index]
+            : 0;
+    }
+
+    uint32_t *GetStrideArray() const
+    {
+        return shared->extendedStride.empty()
+            ? shared->stride
+            : shared->extendedStride.data();
     }
 
     const Format &GetFormat() const

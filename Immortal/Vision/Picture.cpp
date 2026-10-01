@@ -33,9 +33,31 @@ static BaseProperty *AllocateSideData(PropertyType type)
 	return (BaseProperty *)data;
 }
 
+static bool IsPlanarAudioFormat(Format value)
+{
+    switch (Format::ValueType(value))
+    {
+    case Format::FLOAT8P:
+    case Format::R8_UINTP:
+    case Format::R16_SINTP:
+    case Format::R32_SINTP:
+    case Format::FLOAT16P:
+    case Format::FLOATP:
+    case Format::DOUBLEP:
+    case Format::R64_SINTP:
+        return true;
+    default:
+        return false;
+    }
+}
+
 SharedPictureData::SharedPictureData(Format format, uint32_t width, uint32_t height, uint32_t _stride, bool allocate, MemoryResource *memoryResource, std::initializer_list<PropertyType> &&types) :
     data{},
     stride{},
+    extendedData{},
+    extendedStride{},
+    dataCount{},
+    nullData{},
     format{ format },
     width{ width },
     height{ height },
@@ -64,8 +86,8 @@ SharedPictureData::SharedPictureData(Format format, uint32_t width, uint32_t hei
 			this->memoryResource->Release(ptr);
         });
     }
-    else
-    {
+	else
+	{
 		size_t size = 0;
         if (format.IsType(Format::YUV) && !format.IsType(Format::YUYV))
         {
@@ -114,6 +136,33 @@ SharedPictureData::SharedPictureData(Format format, uint32_t width, uint32_t hei
 		}
     }
 
+    if (data[0])
+    {
+        dataCount = 1;
+    }
+
+    // Audio Picture objects use width=samples and height=channels. For a
+    // planar sample format, expose each channel as a separate plane while
+    // keeping one owned allocation and the existing release callback.
+    if (allocate && data[0] && height > 1 && IsPlanarAudioFormat(format))
+    {
+        SetDataCount(height);
+        for (size_t i = 1; i < height; ++i)
+        {
+            uint8_t *plane = data[0] + size_t(stride[0]) * i;
+            if (!extendedData.empty())
+            {
+                extendedData[i] = plane;
+                extendedStride[i] = stride[0];
+            }
+            if (i < kInlineDataPointers)
+            {
+                data[i] = plane;
+                stride[i] = stride[0];
+            }
+        }
+    }
+
     properties.reserve(types.size());
 	for (auto &type : types)
     {
@@ -125,6 +174,7 @@ SharedPictureData::SharedPictureData(Texture *texture) :
     SharedPictureData{texture->GetFormat(), texture->GetWidth(), texture->GetHeight()}
 {
 	data[0] = (uint8_t *)texture;
+    dataCount = data[0] ? 1 : 0;
 }
 
 SharedPictureData::~SharedPictureData()
@@ -144,10 +194,53 @@ void SharedPictureData::SetRelease(std::function<void(void *)> &&func)
 	release = std::move(func);
 }
 
+void SharedPictureData::SetDataCount(size_t count)
+{
+    if (count <= kInlineDataPointers)
+    {
+        if (!extendedData.empty())
+        {
+            const size_t copyCount = std::min(count, kInlineDataPointers);
+            for (size_t i = 0; i < copyCount; ++i)
+            {
+                data[i] = extendedData[i];
+                stride[i] = extendedStride[i];
+            }
+        }
+
+        for (size_t i = count; i < kInlineDataPointers; ++i)
+        {
+            data[i] = nullptr;
+            stride[i] = 0;
+        }
+
+        extendedData.clear();
+        extendedStride.clear();
+        dataCount = count;
+        return;
+    }
+
+    const bool hadExtendedData = !extendedData.empty();
+    extendedData.resize(count, nullptr);
+    extendedStride.resize(count, 0);
+    if (!hadExtendedData)
+    {
+        for (size_t i = 0; i < kInlineDataPointers; ++i)
+        {
+            extendedData[i] = data[i];
+            extendedStride[i] = stride[i];
+        }
+    }
+    dataCount = count;
+}
+
 void SharedPictureData::Swap(SharedPictureData &other)
 {
 	std::swap_ranges(data,   data   + SL_ARRAY_LENGTH(data),   other.data  );
 	std::swap_ranges(stride, stride + SL_ARRAY_LENGTH(stride), other.stride);
+	extendedData.swap(other.extendedData);
+	extendedStride.swap(other.extendedStride);
+	std::swap(dataCount,      other.dataCount);
 	std::swap(format,         other.format        );
 	std::swap(width,          other.width         );
 	std::swap(height,         other.height        );
@@ -158,7 +251,7 @@ void SharedPictureData::Swap(SharedPictureData &other)
     std::swap(memoryType,     other.memoryType    );
 	std::swap(release,        other.release       );
 	std::swap(memoryResource, other.memoryResource);
-    std::swap(colorSpace,     other.colorSpace    );
+	std::swap(colorSpace,     other.colorSpace    );
 	std::swap(trc,            other.trc           );
     std::swap(flags,          other.flags         );
 }
