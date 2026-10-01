@@ -92,6 +92,21 @@ struct FontContext
 namespace Immortal
 {
 
+inline bool IsImGuiMenuPopupOpen()
+{
+    ImGuiContext *context = ImGui::GetCurrentContext();
+    if (!context)
+    {
+        return false;
+    }
+
+    // Context-menu roots are regular Popup windows, not ChildMenu windows.
+    // Treat the complete popup stack as a blocker so a root left behind by a
+    // dismissed submenu cannot let hover feedback leak through while still
+    // preventing ButtonBehavior() from activating viewer controls.
+    return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+}
+
 class Window;
 class Device;
 enum class Language

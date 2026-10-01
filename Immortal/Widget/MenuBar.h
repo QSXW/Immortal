@@ -36,6 +36,11 @@ public:
 
 	virtual bool Draw() override;
 
+    bool IsOpen() const
+    {
+        return open;
+    }
+
     WMenu *Item(MenuItem &&item);
 
 	WMenu *Sub(MenuItem &&item);
@@ -46,6 +51,8 @@ protected:
 	float t = 0.0f;
 
 	float factor = 0.0f;
+
+	bool open = false;
 };
 
 class IMMORTAL_API WMenuBar : public Widget
@@ -69,6 +76,21 @@ public:
 
 	virtual bool Draw() override;
 
+	virtual bool OnEvent(Event &event) override;
+
+	bool IsMenuOpen() const
+	{
+		if (menuOpen)
+		{
+			return true;
+		}
+
+		// BeginMenu() updates the member during rendering, while input can be
+		// delivered between frames. Query the child-menu popup stack for that
+		// interval so a still-open menu cannot leak mouse input.
+		return IsImGuiMenuPopupOpen();
+	}
+
 	/** Win32 无边框窗口：在菜单栏右侧绘制系统风格的最小化 / 最大化 / 关闭（需自行开启）。 */
 	WMenuBar *ShowCaptionButtons(bool value)
 	{
@@ -80,6 +102,7 @@ protected:
 	ImVec2 spacing;
 
 	bool showCaptionButtons = false;
+	bool menuOpen = false;
 };
 
 struct WItem

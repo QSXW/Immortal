@@ -272,6 +272,7 @@ bool WMenu::Draw()
 
 	ImDrawList *menuBarDrawList = ImGui::GetWindowDrawList();
 	const bool menuOpen = ImGui::BeginMenu(text.c_str());
+	open = menuOpen;
 	const ImRect triggerRect{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
 	const bool triggerHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
 	const bool triggerPressed = triggerHovered && ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -434,6 +435,7 @@ WMenuBar::WMenuBar(Widget *parent) :
 bool WMenuBar::Draw()
 {
 	using namespace ImGui;
+	menuOpen = false;
 	__PreCalculateSize();
 	FontSizeStack fontSize(kMenuFontSize);
 
@@ -481,6 +483,10 @@ bool WMenuBar::Draw()
 		for (auto &child : children)
 		{
 			child->Draw();
+			if (auto *menu = dynamic_cast<WMenu *>(child))
+			{
+				menuOpen |= menu->IsOpen();
+			}
 		}
 
 		ImGuiWindow *menuWindow = ImGui::GetCurrentWindow();
@@ -652,7 +658,25 @@ bool WMenuBar::Draw()
 
 		ImGui::EndMainMenuBar();
 	}
+
+	if (menuOpen)
+	{
+		// BeginMenu() runs after NewFrame(), so publish the capture state now
+		// for widgets drawn later in this same frame.
+		ImGui::GetIO().WantCaptureMouse = true;
+	}
 	return false;
+}
+
+bool WMenuBar::OnEvent(Event &event)
+{
+	if (IsMenuOpen() && event.IsInCategory(Event::Category::Mouse))
+	{
+		event.Handled = true;
+		return true;
+	}
+
+	return Widget::OnEvent(event);
 }
 
 WItemList::WItemList(Widget *parent) :

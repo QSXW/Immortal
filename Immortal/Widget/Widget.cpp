@@ -587,7 +587,13 @@ bool WRightClickPopup::DrawForOwner(ImGuiID ownerForGate)
 		};
 		if (BeginPopupEx(id, windowFlags))
 		{
-			if ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) && !IsWindowHovered(ImGuiHoveredFlags_AnyWindow))
+			// Test the popup window itself.  AnyWindow also reports the normal
+			// viewer window underneath the menu, so an outside click was treated
+			// as an inside click and the root popup stayed open forever.
+			if ((ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) &&
+				!IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
+					ImGuiHoveredFlags_AllowWhenBlockedByPopup |
+					ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
 			{
 				CloseCurrentPopup();
 			}

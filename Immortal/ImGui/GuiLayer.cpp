@@ -194,6 +194,60 @@ bool SaveWindowLayoutIfNeeded(bool force)
     return saved;
 }
 
+// A popup that stops being submitted must not remain in OpenPopupStack.  In
+// particular, a context-menu child can outlive the widget that opened it when
+// another modal window is closed, which makes ImGui keep capturing every
+// mouse event behind an invisible menu.
+void PruneUnsubmittedPopups()
+{
+    ImGuiContext *context = ImGui::GetCurrentContext();
+    if (!context)
+    {
+        return;
+    }
+
+    for (int level = context->OpenPopupStack.Size - 1; level >= 0; --level)
+    {
+        const ImGuiPopupData &popup = context->OpenPopupStack[level];
+        if (!popup.Window)
+        {
+            // An OpenPopupEx() request is allowed to be submitted later in
+            // the same frame. If it is still unbound at the end of a later
+            // frame, its owner was skipped and the request is stale.
+            if (popup.OpenFrameCount < context->FrameCount)
+            {
+                ImGui::ClosePopupToLevel(level, true);
+                if (context->OpenPopupStack.empty())
+                {
+                    ImGui::ClearActiveID();
+                    ImGui::ClearDragDrop();
+                }
+                break;
+            }
+            continue;
+        }
+
+        // Every popup participates in ImGui's mouse blocking, including the
+        // non-modal context-menu root used by the file viewer.  Restricting
+        // this check to ChildMenu/Modal leaves that root in the stack after
+        // its owner stops drawing, so the UI still hovers but all controls
+        // underneath it lose their click activation.
+        if (popup.Window->LastFrameActive == context->FrameCount)
+        {
+            continue;
+        }
+
+        // Closing this level also closes any child popup stacked above it.
+        ImGui::ClosePopupToLevel(level, true);
+        if (context->OpenPopupStack.empty())
+        {
+            ImGui::ClearActiveID();
+            ImGui::ClearDragDrop();
+        }
+        break;
+    }
+}
+
 }
 
 GuiLayer::GuiLayer(Device *device, Queue *queue, Window *window, Swapchain *swapchain) :
@@ -431,12 +485,23 @@ void GuiLayer::Begin()
 
 void GuiLayer::End()
 {
+    ImGuiIO &io = ImGui::GetIO();
+    PruneUnsubmittedPopups();
+    const bool menuPopupOpen = IsImGuiMenuPopupOpen();
+    if (menuPopupOpen)
+    {
+        // Menu popups are submitted after NewFrame(), so the backend's capture
+        // flag would otherwise remain stale until the following frame.
+        io.WantCaptureMouse = true;
+        ImGui::SetNextFrameWantCaptureMouse(true);
+    }
+
 #ifdef _WIN32
 	/** So WM_NCHITTEST can return HTCLIENT on menu items (borderless drag uses HTCAPTION in the menu strip). */
 	if (ImGuiWindow *mb = ImGui::FindWindowByName("##MainMenuBar"))
 	{
 		const ImRect r = mb->Rect();
-		const ImVec2 mp = ImGui::GetIO().MousePos;
+		const ImVec2 mp = io.MousePos;
 		const bool inMenu = r.Contains(mp);
 		DirectWindow::SetBorderlessCaptionPreferClient(inMenu && ImGui::IsAnyItemHovered());
 	}
@@ -571,11 +636,23 @@ void GuiLayer::SetTheme()
 
 void GuiLayer::OnEvent(Event &e)
 {
+    ImGuiIO &io = ImGui::GetIO();
+    const bool mouseEvent = e.IsInCategory(Event::Category::Mouse);
+    const bool menuPopupOpen = IsImGuiMenuPopupOpen();
+    const bool mouseCaptured = io.WantCaptureMouse || menuPopupOpen;
+
     if (blockEvents)
     {
-        ImGuiIO &io = ImGui::GetIO();
-        e.Handled |= e.IsInCategory(Event::Category::Mouse) & io.WantCaptureMouse;
+        e.Handled |= mouseEvent & mouseCaptured;
         e.Handled |= e.IsInCategory(Event::Category::Keyboard) & io.WantCaptureKeyboard;
+    }
+
+    // Widget event handlers are independent of ImGui's menu hit testing and
+    // may use raw mouse coordinates. Do not let them observe a mouse event
+    // that ImGui has already claimed for an open popup.
+    if (blockEvents && mouseEvent && menuPopupOpen)
+    {
+        return;
     }
 
     if (e.GetType() == Event::Type::WindowDragDrop)
@@ -604,7 +681,7 @@ void GuiLayer::OnEvent(Event &e)
 			pendingExternalFileDrop = true;
         }
     }
-    else if (e.GetType() == Event::Type::MouseScrolled)
+    else if (e.GetType() == Event::Type::MouseScrolled && (!blockEvents || !menuPopupOpen))
     {
         MouseScrolledEvent &event = (MouseScrolledEvent &)e;
         scrollEnergy.x += event.GetOffsetX();
