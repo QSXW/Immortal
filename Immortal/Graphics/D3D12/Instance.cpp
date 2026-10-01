@@ -2,6 +2,8 @@
 #include "Device.h"
 #include "PhysicalDevice.h"
 #include <ImmortalConfig.h>
+#include <cstdlib>
+#include <cstring>
 
 #if HAVE_AGILITY_SDK
 #include <d3d12.h>
@@ -30,7 +32,10 @@ Instance::Instance() :
 
 #if _DEBUG
 	ComPtr<ID3D12Debug> debugController;
-	if (SUCCEEDED(GetDebugInterface(IID_PPV_ARGS(&debugController))))
+	// Keep the default Debug behavior; allow a process-local diagnostic comparison.
+	const char *debugLayerOption = std::getenv("IMMORTAL_D3D12_DEBUG_LAYER");
+	const bool enableDebugLayer = !debugLayerOption || std::strcmp(debugLayerOption, "0") != 0;
+	if (enableDebugLayer && SUCCEEDED(GetDebugInterface(IID_PPV_ARGS(&debugController))))
 	{
 		debugController->EnableDebugLayer();
 
