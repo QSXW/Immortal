@@ -7,10 +7,14 @@
 #include "Vision/Image/ICC.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
-#include <list>
+#include <limits>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #if HAVE_FFMPEG
 extern "C" {
@@ -23,6 +27,7 @@ extern "C" {
 #include <libavutil/display.h>
 #include <libavutil/dict.h>
 #include <libavutil/pixdesc.h>
+#include <libavutil/samplefmt.h>
 #include <libavutil/channel_layout.h>
 #include <libswresample/swresample.h>
 #include <libavutil/audio_fifo.h>
@@ -1046,7 +1051,7 @@ static void ApplyVideoEncoderOptions(AVCodecContext *handle, AVDictionary **opti
 }
 
 #define IS_LAYOUT(L) ((&(layout = AV_CHANNEL_LAYOUT_##L)) && (av_channel_layout_compare(&channelLayout, &layout) == 0))
-static ChannelLayout CAST(AVChannelLayout &channelLayout)
+static ChannelLayout CAST(const AVChannelLayout &channelLayout)
 {
 	AVChannelLayout layout;
 	if (IS_LAYOUT(MONO))
@@ -1203,16 +1208,112 @@ static ChannelLayout CAST(AVChannelLayout &channelLayout)
 	}
 }
 
-ChannelLayout GetLayoutFromMask(uint64_t mask)
+static AudioFormatSpec MakeAudioFormatSpec(
+	const AVChannelLayout &channelLayout,
+	int sampleRate,
+	AVSampleFormat sampleFormat)
 {
-	AVChannelLayout layout;
-	int ret = av_channel_layout_from_mask(&layout, mask);
-    if (ret < 0)
-    {
-		return ChannelLayout::Stereo;
-    }
+	AudioFormatSpec spec{};
+	if (channelLayout.nb_channels <= 0 || sampleRate <= 0)
+	{
+		return spec;
+	}
 
-    return CAST(layout);
+	spec.sampleRate = sampleRate;
+	spec.format = CAST(sampleFormat);
+	spec.numChannel = channelLayout.nb_channels;
+
+	if (channelLayout.order == AV_CHANNEL_ORDER_UNSPEC)
+	{
+		if (channelLayout.nb_channels == 1)
+		{
+			spec.layout = ChannelLayout::Mono;
+		}
+		else if (channelLayout.nb_channels == 2)
+		{
+			spec.layout = ChannelLayout::Stereo;
+		}
+		else
+		{
+			// TrueHD can report the number of channels before its major-sync
+			// frame publishes the speaker order. FFmpeg's default layout is a
+			// better temporary description than silently calling an 8-channel
+			// frame stereo.
+			AVChannelLayout defaultLayout{};
+			av_channel_layout_default(&defaultLayout, channelLayout.nb_channels);
+			if (defaultLayout.order == AV_CHANNEL_ORDER_UNSPEC)
+			{
+				av_channel_layout_uninit(&defaultLayout);
+				return {};
+			}
+			spec.layout = CAST(defaultLayout);
+			av_channel_layout_uninit(&defaultLayout);
+		}
+	}
+	else
+	{
+		spec.layout = CAST(channelLayout);
+		if (channelLayout.nb_channels > 2 && spec.layout == ChannelLayout::Stereo)
+		{
+			// CAST() intentionally has a stereo fallback for legacy callers.
+			// Do not let that fallback describe an arbitrary multichannel map.
+			return {};
+		}
+	}
+
+	return spec;
+}
+
+ChannelLayout GetLayoutFromMask(uint64_t mask, int numChannels)
+{
+	AVChannelLayout layout{};
+	if (numChannels == 1)
+	{
+		// A one-bit backend mask (for example SDL's mask 0x1) describes a
+		// single stream channel, while FFmpeg's bit 0 is FRONT_LEFT. Resolve
+		// the unambiguous channel count before interpreting the mask.
+		return ChannelLayout::Mono;
+	}
+	// SDL exposes channel positions in stream order and this backend stores
+	// that order as contiguous bits. It is not an FFmpeg speaker mask (for
+	// example, SDL's 8-channel 0xff would otherwise become 7.1 wide).
+	const bool sequentialBackendMask = numChannels > 2 && numChannels < 64 &&
+		mask == ((uint64_t{ 1 } << numChannels) - 1);
+	if (!sequentialBackendMask && mask != 0 && av_channel_layout_from_mask(&layout, mask) >= 0)
+	{
+		const ChannelLayout mapped = CAST(layout);
+		const bool channelCountMatches = numChannels <= 0 ||
+			layout.nb_channels == numChannels;
+		const bool mappedKnown = numChannels <= 2 || mapped != ChannelLayout::Stereo;
+		av_channel_layout_uninit(&layout);
+		if (channelCountMatches && mappedKnown)
+		{
+			return mapped;
+		}
+	}
+	else
+	{
+		av_channel_layout_uninit(&layout);
+	}
+
+	if (numChannels > 0)
+	{
+		AVChannelLayout defaultLayout{};
+		av_channel_layout_default(&defaultLayout, numChannels);
+		if (defaultLayout.order != AV_CHANNEL_ORDER_UNSPEC)
+		{
+			const ChannelLayout mapped = CAST(defaultLayout);
+			av_channel_layout_uninit(&defaultLayout);
+			if (mapped != ChannelLayout::Stereo || numChannels <= 2)
+			{
+				return mapped;
+			}
+			return ChannelLayout::Stereo;
+		}
+		av_channel_layout_uninit(&defaultLayout);
+	}
+
+	return ChannelLayout::Stereo;
 }
 
 SampleConverter::SampleConverter() :
@@ -1387,6 +1488,13 @@ bool SampleConverter::SetOptions(const AudioFormatSpec &_outputFormat, const Aud
 		           outputFormat.sampleRate, outputFormat.numChannel);
 		return false;
 	}
+	if (inputFormat.format == Format::None || outputFormat.format == Format::None)
+	{
+		CLOG_ERROR("Invalid SampleConverter format: input={} output={}",
+		           (uint32_t)Format::ValueType(inputFormat.format),
+		           (uint32_t)Format::ValueType(outputFormat.format));
+		return false;
+	}
 
 	AVChannelLayout outChannelLayout;
     if (!GetChannelLayout(outChannelLayout, outputFormat))
@@ -1412,7 +1520,7 @@ bool SampleConverter::SetOptions(const AudioFormatSpec &_outputFormat, const Aud
         0,
         nullptr);
 
-    if (ret < 0 || swr_init(handle) < 0)
+	if (ret < 0 || !handle || swr_init(handle) < 0)
     {
 		CLOG_ERROR("Error when init swr context (input {}Hz/{}ch fmt={} -> output {}Hz/{}ch fmt={})",
 		           inputFormat.sampleRate, inputFormat.numChannel, (uint32_t)Format::ValueType(inputFormat.format),
@@ -1436,7 +1544,7 @@ bool SampleConverter::SetOptions(const AudioFormatSpec &_outputFormat, const Aud
 	      inputFormat.format == Format::R32_SINTP
         ))
     {
-		inputFormatSize *= outChannelLayout.nb_channels;
+		inputFormatSize *= inputChannelLayout.nb_channels;
     }
 
     return true;
@@ -1444,22 +1552,60 @@ bool SampleConverter::SetOptions(const AudioFormatSpec &_outputFormat, const Aud
 
 int SampleConverter::RescaleRound(int numSamples)
 {
+    if (!handle || !swr_is_initialized(handle) || numSamples <= 0 ||
+        inputFormat.sampleRate <= 0 || outputFormat.sampleRate <= 0)
+    {
+        return 0;
+    }
     auto &inputSampleRate  = inputFormat.sampleRate;
 	auto &outputSampleRate = outputFormat.sampleRate;
-    return av_rescale_rnd(
+    const int64_t samples = av_rescale_rnd(
 	    swr_get_delay(handle, inputSampleRate) + numSamples,
 	    outputSampleRate,
 	    inputSampleRate,
 	    AV_ROUND_UP);
+    return samples > 0 && samples <= (std::numeric_limits<int>::max)()
+        ? static_cast<int>(samples) : 0;
 }
 
 bool SampleConverter::Convert(Picture &out, const Picture &input)
 {
+    if (!handle || !swr_is_initialized(handle) || !out || !input ||
+        out.GetWidth() == 0 || input.GetWidth() == 0 ||
+        out.GetWidth() > static_cast<uint32_t>((std::numeric_limits<int>::max)()) ||
+        input.GetWidth() > static_cast<uint32_t>((std::numeric_limits<int>::max)()))
+    {
+        return false;
+    }
+    const auto hasAudioPlanes = [](const Picture &picture, const AudioFormatSpec &spec) {
+        const AVSampleFormat format = CastSampleFormat(spec.format);
+        if (format == AV_SAMPLE_FMT_NONE || spec.numChannel <= 0 ||
+            picture.GetHeight() != static_cast<uint32_t>(spec.numChannel) ||
+            CastSampleFormat(picture.GetFormat()) != format)
+        {
+            return false;
+        }
+        const size_t planes = av_sample_fmt_is_planar(format)
+            ? static_cast<size_t>(spec.numChannel) : 1;
+        if (picture.GetDataCount() < planes) return false;
+        for (size_t i = 0; i < planes; ++i)
+        {
+            if (!picture.GetData(i)) return false;
+        }
+        return true;
+    };
+    // Passing a null planar channel to swr_convert is a native crash rather
+    // than an FFmpeg error. Validate the picture contract before entering it.
+    if (!hasAudioPlanes(input, inputFormat) || !hasAudioPlanes(out, outputFormat))
+    {
+        CLOG_ERROR("Audio resampling rejected an invalid channel/plane layout");
+        return false;
+    }
 	int ret = swr_convert(
         handle,
-	    &out.GetData(),
+	    out.GetDataArray(),
 	    out.GetWidth(),
-        &input.GetData(),
+	        input.GetConstDataArray(),
         input.GetWidth()
     );
 
@@ -1476,6 +1622,10 @@ bool SampleConverter::Convert(Picture &out, const Picture &input)
 
 Picture SampleConverter::GetRemainingSamples()
 {
+    if (!handle || !swr_is_initialized(handle) || outputFormat.numChannel <= 0)
+    {
+        return {};
+    }
 	int samples = swr_get_out_samples(handle, 0);
 	if (samples <= 0)
 	{
@@ -1483,12 +1633,13 @@ Picture SampleConverter::GetRemainingSamples()
 	}
 
 	Picture picture{ samples, outputFormat.numChannel, outputFormat.format, true };
-	int ret = swr_convert(handle, &picture.GetData(), samples, NULL, 0);
+	int ret = swr_convert(handle, picture.GetDataArray(), samples, NULL, 0);
 	if (ret <= 0)
 	{
 		return {};
 	}
 
+	picture.SetWidth(ret);
 	picture.SetSampleRate(outputFormat.sampleRate);
 	return picture;
 }
@@ -2086,13 +2237,47 @@ CodecError FFCodec::GetPicture(Picture &picture)
 		}
 
 		AVFrame *ref = av_frame_clone(frame);
-        picture = Picture{ frame->nb_samples, frame->ch_layout.nb_channels, CAST(handle->sample_fmt) };
+		if (!ref)
+		{
+			CLOG_ERROR("Failed to clone decoded audio frame");
+			av_frame_unref(frame);
+			return CodecError::OutOfMemory;
+		}
+		const AVSampleFormat frameSampleFormat = frame->format >= 0
+			? static_cast<AVSampleFormat>(frame->format)
+			: handle->sample_fmt;
+		const AudioFormatSpec frameAudioFormat = MakeAudioFormatSpec(
+			frame->ch_layout,
+			frame->sample_rate,
+			frameSampleFormat);
+		if (frameAudioFormat.sampleRate > 0 && frameAudioFormat.numChannel > 0 &&
+			frameAudioFormat.format != Format::None)
+		{
+			std::lock_guard lock{ decodedAudioFormatMutex };
+			decodedAudioFormat = frameAudioFormat;
+		}
+		const Format pictureFormat = frameAudioFormat.format != Format::None
+			? frameAudioFormat.format
+			: CAST(handle->sample_fmt);
+		const size_t channelCount = frame->ch_layout.nb_channels > 0
+			? static_cast<size_t>(frame->ch_layout.nb_channels)
+			: 0;
+		const bool planar = av_sample_fmt_is_planar(frameSampleFormat) > 0;
+		const size_t planeCount = planar ? channelCount : (channelCount > 0 ? 1 : 0);
+		picture = Picture{ frame->nb_samples, frame->ch_layout.nb_channels, pictureFormat };
 		picture.SetSampleRate(frame->sample_rate);
+		picture.SetDataCount(planeCount);
 
-        for (int i = 0; i < frame->ch_layout.nb_channels; i++)
+		uint8_t *const *frameData = frame->extended_data
+			? frame->extended_data
+			: frame->data;
+		const uint32_t audioStride = frame->linesize[0] > 0
+			? static_cast<uint32_t>(frame->linesize[0])
+			: 0;
+		for (size_t i = 0; i < planeCount; i++)
         {
-			picture.SetDataAt(i, frame->data[i]);
-			picture.SetStride(i, frame->linesize[i]);
+			picture.SetDataAt(i, frameData ? frameData[i] : (const uint8_t *)nullptr);
+			picture.SetStride(i, audioStride);
         }
 
 		picture.SetRelease([ref](void *) {
@@ -2106,7 +2291,7 @@ CodecError FFCodec::GetPicture(Picture &picture)
 
     av_frame_unref(frame);
 
-	return CodecError::Success;
+    return CodecError::Success;
 }
 
 static std::string TrimSubtitleText(std::string text)
@@ -2605,7 +2790,9 @@ CodecError FFCodec::SendAudioFifo()
 			return CodecError::OutOfMemory;
         }
 
-        if (fifo.Read((void **)frame->data, frameSize) < frameSize)
+		void **frameData = reinterpret_cast<void **>(
+			frame->extended_data ? frame->extended_data : frame->data);
+		if (fifo.Read(frameData, frameSize) < frameSize)
 		{
 			CLOG_ERROR("Could not read data from FIFO");
 			return CodecError::ExternalFailed;
@@ -2798,7 +2985,12 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 				}
 			}
 
-			ret = swr_convert(swrContext, rescaledSamples, numRescaledSamples, &picture.GetData(), intputFrameSize);
+			ret = swr_convert(
+				swrContext,
+				rescaledSamples,
+				numRescaledSamples,
+				picture.GetConstDataArray(),
+				intputFrameSize);
             if (ret < 0)
             {
 				CLOG_ERROR("Could not convert input samples - {}", AVERR_STR(ret));
@@ -2809,7 +3001,7 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
         }
         else
         {
-			fifo.Enqueue(&picture.GetData(), picture.GetWidth());
+			fifo.Enqueue(picture.GetDataArray(), picture.GetWidth());
         }
 
         return SendAudioFifo();
@@ -2911,6 +3103,8 @@ void FFCodec::Flush()
 				audioNextPtsSync     = AV_NOPTS_VALUE;
 				audioNextPtsTbNum    = 0;
 				audioNextPtsTbDen    = 1;
+				std::lock_guard lock{ decodedAudioFormatMutex };
+				decodedAudioFormat = {};
 			}
 			//avcodec_send_packet(handle, nullptr);
         }
@@ -3165,6 +3359,8 @@ CodecError FFCodec::InitializeDecoder(int _codecId, const AVStream *stream)
     if (!codec)
     {
         return CodecError::NotImplement;
+        std::lock_guard lock{ decodedAudioFormatMutex };
+        decodedAudioFormat = {};
     }
 
     CodecError error = {};
@@ -3319,35 +3515,22 @@ Rational FFCodec::GetTimebase() const
 
 AudioFormatSpec FFCodec::GetAudioFormat() const
 {
-	AVChannelLayout layout{};
-    AudioFormatSpec spec{};
     if (!handle || handle->codec_type != AVMEDIA_TYPE_AUDIO)
     {
-        return spec;
+        return {};
     }
 
-    spec.sampleRate = handle->sample_rate;
-    spec.format     = CAST(handle->sample_fmt);
-	spec.numChannel = handle->ch_layout.nb_channels;
-	if (handle->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC)
 	{
-		switch (handle->ch_layout.nb_channels)
+		std::lock_guard lock{ decodedAudioFormatMutex };
+		if (decodedAudioFormat.sampleRate > 0 &&
+			decodedAudioFormat.numChannel > 0 &&
+			decodedAudioFormat.format != Format::None)
 		{
-			case 1:
-				spec.layout = ChannelLayout::Mono;
-				break;
-
-			case 2:
-			default:
-				spec.layout = ChannelLayout::Stereo;
+			return decodedAudioFormat;
 		}
 	}
-	else
-	{
-		spec.layout = CAST(handle->ch_layout);
-	}
 
-    return spec;
+	return MakeAudioFormatSpec(handle->ch_layout, handle->sample_rate, handle->sample_fmt);
 }
 
 FFImageCodec::FFImageCodec(CodecId codecId) :

@@ -9,6 +9,8 @@
 #include "Graphics/LightGraphics.h"
 #include "Math/Math.h"
 
+#include <mutex>
+
 struct AVStream;
 struct AVFrame;
 struct AVCodec;
@@ -57,7 +59,8 @@ protected:
 };
 #endif
 
-ChannelLayout GetLayoutFromMask(uint64_t mask);
+ChannelLayout GetLayoutFromMask(uint64_t mask, int numChannels = 0);
+
 
 class SampleConverter : public IClass, public IObject
 {
@@ -84,6 +87,11 @@ public:
     const AudioFormatSpec &GetOutputFormat() const
     {
 		return outputFormat;
+    }
+
+    const AudioFormatSpec &GetInputFormat() const
+    {
+		return inputFormat;
     }
 
 private:
@@ -241,6 +249,12 @@ protected:
     int64_t audioNextPtsSync  = INT64_MIN;
     int64_t audioNextPtsTbNum = 0;
     int64_t audioNextPtsTbDen = 1;
+
+    // Some codecs, including TrueHD, publish the definitive speaker layout
+    // only after decoding a major-sync frame. Keep the last frame layout so
+    // the player can rebuild its SwrContext before consuming that PCM frame.
+    mutable std::mutex decodedAudioFormatMutex;
+    AudioFormatSpec decodedAudioFormat{};
 
     const AVStream *decoderStream = nullptr;
     int decoderCodecId = 0;
