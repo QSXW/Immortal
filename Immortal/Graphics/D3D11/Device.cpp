@@ -67,6 +67,14 @@ Device::Device(PhysicalDevice *physicalDevice) :
 
 	device.As<ID3D11Device5>(&handle);
 	deviceContext.As<ID3D11DeviceContext4>(&context);
+
+	// Protect direct immediate-context users such as third-party UI backends
+	// in addition to the command-buffer batch guard.
+	ComPtr<ID3D11Multithread> multithread;
+	if (SUCCEEDED(context.As(&multithread)))
+	{
+		multithread->SetMultithreadProtected(TRUE);
+	}
 }
 
 Device::~Device()
@@ -87,12 +95,17 @@ BackendAPI Device::GetBackendAPI()
 
 SuperQueue *Device::CreateQueue(QueueType type, QueuePriority priority)
 {
-	return new Queue{};
+	return new Queue{ this, type };
 }
 
 SuperCommandBuffer *Device::CreateCommandBuffer(QueueType type)
 {
-	return new CommandBuffer{ this };
+	return new CommandBuffer{ this, type };
+}
+
+SuperCommandBuffer *Device::CreateCommandBufferForAsync(QueueType type)
+{
+	return new CommandBuffer{ this, type, true };
 }
 
 SuperSwapchain *Device::CreateSwapchain(SuperQueue */*queue*/, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)
@@ -185,7 +198,7 @@ SuperDescriptorSet *Device::CreateDescriptorSet(SuperPipeline *pipeline)
 
 SuperGPUEvent *Device::CreateGPUEvent(const std::string &name)
 {
-	return new GPUEvent{};
+	return new GPUEvent{ this };
 }
 
 SuperRenderTarget *Device::CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat, const ClearValue *pClearValues, uint32_t sampleCount)

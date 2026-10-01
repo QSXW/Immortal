@@ -16,23 +16,63 @@ static bool HasStage(ShaderStage stages, ShaderStage stage)
 	return uint32_t(stages & stage) != 0;
 }
 
-CommandBuffer::CommandBuffer(Device *device) :
+CommandBuffer::CommandBuffer(Device *device, QueueType type, bool workerCommandBuffer) :
     NonDispatchableHandle{ device },
-    handle{ device->GetContext<ID3D11DeviceContext4>() },
+    handle{},
+    pipeline{ nullptr },
+    contextLockOwned{ false },
+    deferred{ false },
+    deferredRecording{ false },
+    commandList{},
     pushConstantBuffer{}
 {
+	if (!device)
+	{
+		return;
+	}
+
+	// Background compute/transfer queues record into deferred contexts. They
+	// never mutate the UI immediate-context state while the compositor is
+	// building a frame; Queue::Submit executes their finished command list
+	// atomically on the immediate context.
+	if (workerCommandBuffer || type != QueueType::Graphics)
+	{
+		ComPtr<ID3D11DeviceContext> deferredContext;
+		const HRESULT result = device->Handle()->CreateDeferredContext(
+			0, deferredContext.GetAddressOf());
+		if (SUCCEEDED(result) &&
+			SUCCEEDED(deferredContext.As<ID3D11DeviceContext4>(&handle)))
+		{
+			deferred = true;
+		}
+		else
+		{
+			LOG::WARN("D3D11 deferred context unavailable; using the guarded immediate context.");
+		}
+	}
+
+	if (!handle)
+	{
+		handle = device->GetContext<ID3D11DeviceContext4>();
+	}
 	pushConstantBuffer = (Buffer *)device->CreateBuffer(BufferType::PushConstant, MAX_PUSH_CONSTANT_SIZE);
 }
 
 CommandBuffer::~CommandBuffer()
 {
+	if (contextLockOwned)
+	{
+		GetImmediateContextMutex().unlock();
+		contextLockOwned = false;
+	}
+	commandList.Reset();
 	pushConstantBuffer.Reset();
 	handle.Reset();
 }
 
 bool CommandBuffer::IsActive()
 {
-	return true;
+	return deferred ? deferredRecording : contextLockOwned;
 }
 
 void CommandBuffer::Reset()
@@ -42,17 +82,54 @@ void CommandBuffer::Reset()
 
 void CommandBuffer::Begin()
 {
-
+	if (deferred)
+	{
+		commandList.Reset();
+		deferredRecording = true;
+		return;
+	}
+	if (!contextLockOwned)
+	{
+		GetImmediateContextMutex().lock();
+		contextLockOwned = true;
+	}
 }
 
 void CommandBuffer::End()
 {
-
+	if (deferred)
+	{
+		if (deferredRecording)
+		{
+			const HRESULT result = handle->FinishCommandList(
+				FALSE, commandList.ReleaseAndGetAddressOf());
+			if (FAILED(result))
+			{
+				LOG::ERR("D3D11 failed to finish a deferred command list: 0x{:08x}", (uint32_t)result);
+			}
+			deferredRecording = false;
+		}
+		return;
+	}
+	if (contextLockOwned)
+	{
+		GetImmediateContextMutex().unlock();
+		contextLockOwned = false;
+	}
 }
 
 void CommandBuffer::Close()
 {
-
+	if (deferred)
+	{
+		End();
+		return;
+	}
+	if (contextLockOwned)
+	{
+		GetImmediateContextMutex().unlock();
+		contextLockOwned = false;
+	}
 }
 
 void CommandBuffer::BeginEvent(const char *pData, size_t size)

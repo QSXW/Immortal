@@ -32,6 +32,8 @@ public:
 
     virtual SuperCommandBuffer *CreateCommandBuffer(QueueType type) override;
 
+    virtual SuperCommandBuffer *CreateCommandBufferForAsync(QueueType type) override;
+
     virtual SuperSwapchain *CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode) override;
 
     virtual SuperSampler *CreateSampler(Filter filter, AddressMode addressMode, CompareOperation compareOperation = CompareOperation::Never, float minLod = .0f, float maxLod = 16.0f) override;
@@ -156,16 +158,19 @@ public:
 
     HRESULT Map(ID3D11Resource *pResource, UINT subresource, D3D11_MAP mapType, UINT mapFlags, D3D11_MAPPED_SUBRESOURCE *pMappedResource)
     {
+		std::lock_guard<std::recursive_mutex> lock{ GetImmediateContextMutex() };
         return context->Map(pResource, subresource, mapType, mapFlags, pMappedResource);
     }
 
     void Unmap(ID3D11Resource *pResource, UINT subresource)
     {
+		std::lock_guard<std::recursive_mutex> lock{ GetImmediateContextMutex() };
         return context->Unmap(pResource, subresource);
     }
 
     void CopyResource(ID3D11Resource *pDstResource, ID3D11Resource *pSrcResource)
     {
+		std::lock_guard<std::recursive_mutex> lock{ GetImmediateContextMutex() };
         context->CopyResource(pDstResource, pSrcResource);
     }
 

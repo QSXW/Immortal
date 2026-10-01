@@ -119,7 +119,7 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
 
                         if (!commandBuffer)
                         {
-                            commandBuffer = device->CreateCommandBuffer(queue->GetType());
+							commandBuffer = device->CreateCommandBufferForAsync(queue->GetType());
 							gpuEvent = device->CreateGPUEvent();
 							if (!commandBuffer || !gpuEvent)
 							{

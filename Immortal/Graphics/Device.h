@@ -69,6 +69,15 @@ public:
      */
     virtual CommandBuffer *CreateCommandBuffer(QueueType type = QueueType::Graphics) = 0;
 
+    // AsyncComputeThread may record on a worker thread even when it submits
+    // to the graphics queue. Backends with thread-affine/immediate contexts
+    // can override this to allocate a worker-safe command buffer without
+    // changing the UI command-buffer path.
+    virtual CommandBuffer *CreateCommandBufferForAsync(QueueType type)
+    {
+		return CreateCommandBuffer(type);
+    }
+
     /**
      * @brief Create a swapchain
      * @param             queue The queue that used to submit the commmand buffer that renders something into the render target the this swapchain
@@ -193,7 +202,7 @@ public:
     /**
      * @brief Create a gpu event for synchronization.
      */
-	virtual GPUEvent *CreateGPUEvent(const std::string &name = {}) = 0;
+    virtual GPUEvent *CreateGPUEvent(const std::string &name = {}) = 0;
 
     /**
      * @brief Create a query pool.

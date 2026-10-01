@@ -1,16 +1,20 @@
 #pragma once
 
+#include "Common.h"
 #include "Graphics/GPUEvent.h"
+
+#include <atomic>
 
 namespace Immortal
 {
 namespace D3D11
 {
 
+class Device;
 class IMMORTAL_API GPUEvent : public SuperGPUEvent
 {
 public:
-	GPUEvent();
+	GPUEvent(Device *device = nullptr);
 
 	virtual ~GPUEvent() override;
 
@@ -24,8 +28,32 @@ public:
 
 	virtual uint64_t GetSyncPoint() override;
 
+	ID3D11Fence *GetFence() const
+	{
+		return fence.Get();
+	}
+
+	uint64_t GetValue() const
+	{
+		return value.load(std::memory_order_acquire);
+	}
+
+	uint64_t GetIncrement()
+	{
+		return value.fetch_add(1, std::memory_order_acq_rel) + 1;
+	}
+
+	bool IsValid() const
+	{
+		return fence && event;
+	}
+
 protected:
-	uint64_t value;
+	Device *device;
+	std::atomic_uint64_t value;
+	ComPtr<ID3D11Fence> fence;
+	HANDLE event;
+	std::mutex waitMutex;
 };
 
 }
