@@ -1,6 +1,9 @@
 #include "Graphics/LightGraphics.h"
 #include "Shared/Log.h"
 
+#include <cstring>
+#include <algorithm>
+
 using namespace Immortal;
 
     const char *shaderSource = R"(
@@ -48,7 +51,7 @@ URef<Swapchain> swapchain;
 
 uint32_t bufferCount = 3;
 uint32_t syncPoint = 0;
-uint32_t syncValues[3] = {};
+uint64_t syncValues[3] = {};
 bool applicationExit = false;
 
 void OnEvent(Event &e)
@@ -78,16 +81,32 @@ std::string ReadFileToString(const std::string &filePath)
 	return content;
 }    
 
-int main(int, char **)
+int main(int argc, char **argv)
 {
 	LOG::Init();
+	int exitCode = 0;
+	{
 
-	BackendAPI backendAPI = BackendAPI::D3D12;
+	BackendAPI backendAPI = BackendAPI::Vulkan;
+	for (int i = 1; i < argc; ++i)
+	{
+		if (std::strcmp(argv[i], "--vulkan") == 0)
+		{
+			backendAPI = BackendAPI::Vulkan;
+		}
+		else if (std::strcmp(argv[i], "--d3d12") == 0)
+		{
+			backendAPI = BackendAPI::D3D12;
+		}
+	}
+	const char *backendName = backendAPI == BackendAPI::Vulkan ? "Vulkan" : "D3D12";
+	LOG::INFO("HelloTriangle backend: {}", backendName);
 
 	// Create a window
 	uint32_t width  = 1280;
 	uint32_t height = 720;
-	URef<Window> window = Window::CreateInstance("Immortal Graphics HelloTriangle Example", width, height);
+	URef<Window> window = Window::CreateInstance(
+		backendAPI == BackendAPI::Vulkan ? "HelloTriangle - Vulkan" : "HelloTriangle - D3D12", width, height);
 
     // Bind OnEvent function into the window
 	window->SetEventCallback(OnEvent);
@@ -160,7 +179,8 @@ int main(int, char **)
 
 	uint32_t imageWidth = 4096;
 	uint32_t imageHeight = 2176;
-	Ref<Texture> texture = device->CreateTexture(Format::R16_UINT, imageWidth, imageHeight, 1, 1, TextureType::Storage);
+	Ref<Texture> texture = device->CreateTexture(Format::R32_UINT, imageWidth, imageHeight, 1, 1,
+		TextureType::Storage | TextureType::TransferSource);
 
     struct IntraPredictionPlanarParams
 	{
@@ -175,10 +195,10 @@ int main(int, char **)
 		int need_pdbc;
 	};
 
-	std::vector<uint16_t> tops;
+	std::vector<uint32_t> tops;
 	tops.reserve(64 * 64);
 
-	std::vector<uint16_t> lefts;
+	std::vector<uint32_t> lefts;
 	lefts.reserve(64 * 64);
 
 	std::vector<IntraPredictionPlanarParams> params;
@@ -222,7 +242,8 @@ int main(int, char **)
 
 	Ref<Buffer> stagingCoeffs = device->CreateBuffer(BufferType::TransferSource, (SLALIGN(imageWidth, TextureAlignment) * sizeof(uint32_t)) * imageHeight, MemoryType::Host);
 	Ref<Buffer> readbackCoeffs = device->CreateBuffer(BufferType::TransferDestination, (SLALIGN(imageWidth, TextureAlignment) * sizeof(uint32_t)) * imageHeight, MemoryType::Host);
-	Ref<Texture> coeffs = device->CreateTexture(Format::R32_SINT, imageWidth, imageHeight, 1, 1, TextureType::Storage);
+	Ref<Texture> coeffs = device->CreateTexture(Format::R32_UINT, imageWidth, imageHeight, 1, 1,
+		TextureType::Storage | TextureType::TransferSource | TextureType::TransferDestination);
 
 	Ref<Buffer> stagingScale = device->CreateBuffer(BufferType::TransferSource, (SLALIGN(imageWidth, TextureAlignment) * sizeof(int)) * imageHeight, MemoryType::Host);
 	Ref<Buffer> scale = device->CreateBuffer(BufferType::Storage, stagingScale->GetSize(), MemoryType::Device, sizeof(int));
@@ -231,6 +252,7 @@ int main(int, char **)
 		int *coeffs;
 		stagingCoeffs->Map((void **) &coeffs, stagingCoeffs->GetSize(), 0);
 
+		std::memset(coeffs, 0, stagingCoeffs->GetSize());
 		static int testCoeffs[32 * 8] = {
 			+35, +4, -1,  -1, +2, +1, +1,  +0,
 			 +0, -1, +2,  +0, +1, +0, +0,  +1,
@@ -249,6 +271,7 @@ int main(int, char **)
 
 		int *pScale;
 		stagingScale->Map((void **) &pScale, stagingScale->GetSize(), 0);
+		std::memset(pScale, 0, stagingScale->GetSize());
 
 		for (int y = 0; y < 240; y++)
 		{
@@ -260,25 +283,22 @@ int main(int, char **)
 		stagingScale->Unmap();
 	}
 
-	struct Constant
-	{
-		int width;
-		int height;
-	} c{texture->GetWidth(), texture->GetHeight()};
-
     uint32_t paramsSize = sizeof(IntraPredictionPlanarParams) * params.size();
 	Ref<Buffer> stagingPredPlanarParams = device->CreateBuffer(BufferType::TransferSource, paramsSize, MemoryType::Host);
 	Ref<Buffer> predPlanarParams = device->CreateBuffer(BufferType::Storage, paramsSize, MemoryType::Device, sizeof(IntraPredictionPlanarParams));
 
     Ref<DescriptorSet> descriptorSet = device->CreateDescriptorSet(computePipeline);
 
-    Ref<Buffer> stagingTop = device->CreateBuffer(BufferType::TransferSource, tops.size() * sizeof(uint16_t), MemoryType::Host);
-	Ref<Buffer> top = device->CreateBuffer(BufferType::Storage, stagingTop->GetSize(), MemoryType::Device, sizeof(uint16_t));
-	stagingTop->Fill(tops.data(), tops.size() * sizeof(uint16_t), 0);
+    Ref<Buffer> stagingTop = device->CreateBuffer(BufferType::TransferSource, tops.size() * sizeof(uint32_t), MemoryType::Host);
+	Ref<Buffer> top = device->CreateBuffer(BufferType::Storage, stagingTop->GetSize(), MemoryType::Device, sizeof(uint32_t));
+	stagingTop->Fill(tops.data(), tops.size() * sizeof(uint32_t), 0);
 
-	Ref<Buffer> stagingLeft = device->CreateBuffer(BufferType::TransferSource, lefts.size() * sizeof(uint16_t), MemoryType::Host);
-	Ref<Buffer> left = device->CreateBuffer(BufferType::Storage, stagingLeft->GetSize(), MemoryType::Device, sizeof(uint16_t));
-	stagingLeft->Fill(lefts.data(), lefts.size() * sizeof(uint16_t), 0);
+	Ref<Buffer> stagingLeft = device->CreateBuffer(BufferType::TransferSource, lefts.size() * sizeof(uint32_t), MemoryType::Host);
+	Ref<Buffer> left = device->CreateBuffer(BufferType::Storage, stagingLeft->GetSize(), MemoryType::Device, sizeof(uint32_t));
+	stagingLeft->Fill(lefts.data(), lefts.size() * sizeof(uint32_t), 0);
+	Ref<BufferView> topView = device->CreateBufferView(top, Format::R32_UINT, sizeof(uint32_t));
+	Ref<BufferView> leftView = device->CreateBufferView(left, Format::R32_UINT, sizeof(uint32_t));
+	Ref<BufferView> scaleView = device->CreateBufferView(scale, Format::R32_UINT, sizeof(uint32_t));
 
 	struct DequantParams
 	{
@@ -317,21 +337,24 @@ int main(int, char **)
 	Ref<Buffer> dequantParamsBuffer = device->CreateBuffer(BufferType::Storage, dequantParamsSize, MemoryType::Device, sizeof(DequantParams));
 
 	descriptorSet->Set(0, texture);
-	descriptorSet->Set(1, top);
-	descriptorSet->Set(2, left);
+	descriptorSet->Set(1, topView);
+	descriptorSet->Set(2, leftView);
 	descriptorSet->Set(3, predPlanarParams);
 
-	Ref<Buffer> stagingImage = device->CreateBuffer(BufferType::TransferDestination, SLALIGN(texture->GetWidth() * sizeof(uint16_t), TextureAlignment) * texture->GetHeight(), MemoryType::Host);
+	Ref<Buffer> stagingImage = device->CreateBuffer(BufferType::TransferDestination, SLALIGN(texture->GetWidth() * sizeof(uint32_t), TextureAlignment) * texture->GetHeight(), MemoryType::Host);
 
 	Ref<DescriptorSet> dequantDescriptorSet = device->CreateDescriptorSet(dequantPipeline);
 	dequantDescriptorSet->Set(0, coeffs);
-	dequantDescriptorSet->Set(1, scale);
+	dequantDescriptorSet->Set(1, scaleView);
 	dequantDescriptorSet->Set(2, dequantParamsBuffer);
+	stagingPredPlanarParams->Fill(params.data(), paramsSize, 0);
+	stagingDequantParams->Fill(dequantParams.data(), dequantParamsSize, 0);
+	uint64_t frameCount = 0;
 
 	while (!applicationExit)
     {
         // Wait for the previsous frame
-        gpuEvent->Wait(syncValues[syncPoint], 0xffffff);
+        gpuEvent->Wait(syncValues[syncPoint], UINT64_MAX);
         swapchain->PrepareNextFrame();
 
         auto &commandBuffer = commandBuffers[syncPoint];
@@ -339,7 +362,6 @@ int main(int, char **)
         // begin recording commands
         commandBuffer->Begin();
 
-        stagingPredPlanarParams->Fill(params.data(), paramsSize, 0);
 		commandBuffer->MemoryCopy(predPlanarParams, 0, stagingPredPlanarParams, 0, paramsSize);
 		commandBuffer->MemoryCopy(left, 0, stagingLeft, 0, left->GetSize());
 		commandBuffer->MemoryCopy(top, 0, stagingTop, 0, top->GetSize());
@@ -348,16 +370,17 @@ int main(int, char **)
 		commandBuffer->CopyBufferToImage(coeffs, 0, stagingCoeffs, SLALIGN(coeffs->GetWidth(), TextureAlignment) * sizeof(uint32_t), 0);
 
 		// intra prediction
+		commandBuffer->SetImageLayout(texture, ImageLayout::General, PipelineStage::All, PipelineStage::ComputeShading);
 		commandBuffer->SetPipeline(computePipeline);
 		commandBuffer->SetDescriptorSet(descriptorSet);
 		//commandBuffer->PushConstants(ShaderStage::Compute, &c, sizeof(c), 0);
 		commandBuffer->Dispatch(params.size(), 1, 1);
 		// commandBuffer->Dispatch(texture->GetWidth(), texture->GetHeight(), 1);
-		commandBuffer->CopyImageToBuffer(stagingImage, texture, 0, SLALIGN(texture->GetWidth() * sizeof(uint16_t), TextureAlignment));
+		commandBuffer->CopyImageToBuffer(stagingImage, texture, 0, SLALIGN(texture->GetWidth() * sizeof(uint32_t), TextureAlignment));
 
 		// dequant
-		stagingDequantParams->Fill(dequantParams.data(), dequantParamsSize, 0);
 		commandBuffer->MemoryCopy(dequantParamsBuffer, 0, stagingDequantParams, 0, dequantParamsSize);
+		commandBuffer->SetImageLayout(coeffs, ImageLayout::General, PipelineStage::All, PipelineStage::ComputeShading);
 		commandBuffer->SetPipeline(dequantPipeline);
 		commandBuffer->SetDescriptorSet(dequantDescriptorSet);
 		commandBuffer->Dispatch(dequantParams.size(), 1, 1);
@@ -384,16 +407,39 @@ int main(int, char **)
         syncValues[syncPoint] = gpuEvent->GetSyncPoint();
         SLROTATE(syncPoint, bufferCount);
 
+        // The compute tests share readback buffers; finish their writes before CPU access.
+		gpuEvent->Wait(gpuEvent->GetSyncPoint(), UINT64_MAX);
+
         // Submit the swapchain to the queue for presenting
         queue->Present(swapchain);
 
 		int *pData;
 		stagingImage->Map((void **) &pData, stagingImage->GetSize(), 0);
+		const bool planarValid = frameCount != 0 || std::all_of(pData, pData + imageWidth * imageHeight,
+			[](int value) { return value == 512; });
 		stagingImage->Unmap();
 
 		int *pCoeffs;
-		readbackCoeffs->Map((void **) &pCoeffs, stagingImage->GetSize(), 0);
+		readbackCoeffs->Map((void **) &pCoeffs, readbackCoeffs->GetSize(), 0);
+		const int firstCoefficient = pCoeffs[0];
 		readbackCoeffs->Unmap();
+		if (frameCount == 0)
+		{
+			if (!planarValid || firstCoefficient != 2800)
+			{
+				LOG::ERR("Compute readback failed: planar={}, dequant={} (expected 2800)", planarValid, firstCoefficient);
+				exitCode = 1;
+				applicationExit = true;
+			}
+			else
+			{
+				LOG::INFO("Compute readback passed: all planar pixels = 512, dequant[0] = 2800");
+			}
+		}
+		if (++frameCount == 1 || frameCount == 120)
+		{
+			LOG::INFO("HelloTriangle {}: {} frames rendered", backendName, frameCount);
+		}
         // Poll and handle events
 		window->ProcessEvents();
     }
@@ -412,11 +458,10 @@ int main(int, char **)
 	queue.Reset();
 	swapchain.Reset();
 	gpuEvent.Reset();
-	device.Reset();
-	instance.Reset();
+	} // Destroy all GPU resources before the device and logger.
 
     // We need to release the log because the Memory Allocator will track the memory usage
 	LOG::Release();
 
-    return 0;
+    return exitCode;
 }
