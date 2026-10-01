@@ -49,6 +49,9 @@ public:
      */
     virtual BackendAPI GetBackendAPI() = 0;
 
+    // Whether the same float storage-image shader can use both RGBA16F and RGBA32F.
+    virtual bool SupportsFlexibleStorageImageFormats() const { return true; }
+
     /**
      * @brief create command queue
      * The graphics queue is available for executing render/compute/copy commands

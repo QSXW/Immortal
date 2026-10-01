@@ -91,7 +91,9 @@ public:
 
     static Device *GetDevice();
 
-    static const FileSystem::Path &GetShaderAssetPath();
+    static const FileSystem::Path &GetShaderAssetPath(ShaderBinaryType type = ShaderBinaryType::DXIL);
+
+    static const FileSystem::Path &GetShaderSourceAssetPath();
 
     static void Release();
 
@@ -145,9 +147,20 @@ public:
 
     static Shader *CreateShaderFromDXIL(Device *device, const Path &path, ShaderStage stage = ShaderStage::Compute);
 
-    static Shader *GetShaderByName(const std::string &name, ShaderStage stage, const std::string &entryPoint);
+    static Shader *CreateShaderFromSPIRV(Device *device, const Path &path, ShaderStage stage = ShaderStage::Compute);
 
-    static Shader *CreateShaderByName(const std::string &name, const std::string &entryPoint = "main");
+    static Shader *GetShaderByName(
+        const std::string &name,
+        ShaderStage stage,
+        const std::string &entryPoint,
+        const ShaderMacro *pMacro = nullptr,
+        uint32_t numMacro = 0);
+
+    static Shader *CreateShaderByName(
+        const std::string &name,
+        const std::string &entryPoint = "main",
+        const ShaderMacro *pMacro = nullptr,
+        uint32_t numMacro = 0);
 
     template <class T, class ...Args>
     static void Execute(Args && ...args)

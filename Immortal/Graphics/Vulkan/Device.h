@@ -1187,6 +1187,8 @@ public:
 
 	virtual SuperShader *CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint, const ShaderMacro *pMacro = nullptr, uint32_t numMacro = 0) override;
 
+    virtual SuperShader *CreateShader(ShaderStage stage, ShaderBinaryType type, const uint8_t *binary, uint32_t size) override;
+
 	virtual SuperGraphicsPipeline *CreateGraphicsPipeline() override;
 
     virtual SuperComputePipeline *CreateComputePipeline(SuperShader *shader) override;

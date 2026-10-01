@@ -13,8 +13,8 @@ Render2D::Render2D() :
     commandBuffer{}
 {
     auto device = Graphics::GetDevice();
-	URef<Shader> vertexShader = Graphics::GetShaderByName("render2d_VS", ShaderStage::Vertex, "VSMain");
-	URef<Shader> pixelShader  = Graphics::GetShaderByName("render2d_PS", ShaderStage::Pixel , "PSMain");
+	URef<Shader> vertexShader = Graphics::GetShaderByName("Render2D_VS", ShaderStage::Vertex, "VSMain");
+	URef<Shader> pixelShader  = Graphics::GetShaderByName("Render2D_PS", ShaderStage::Pixel , "PSMain");
 
     Shader *shaders[] = { vertexShader, pixelShader };
 	pipeline = device->CreateGraphicsPipeline();

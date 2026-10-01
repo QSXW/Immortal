@@ -109,6 +109,26 @@ Shader::Shader(Device *device, const std::string &name, ShaderStage stage, const
     Load(name, stage, source, entryPoint);
 }
 
+Shader::Shader(Device *device, ShaderStage stage, const uint8_t *binary, uint32_t size) :
+    Super{},
+    device{ device },
+    spirv{},
+    pushConstantRanges{},
+    descriptorSetLayoutBindings{},
+    entryPoint{},
+    stage{ CAST(stage) },
+    identifierSize{},
+    identifier{}
+{
+    ThrowIf(!binary || size < 5 * sizeof(uint32_t) || size % sizeof(uint32_t), "Invalid SPIR-V binary size");
+    uint32_t magic = 0;
+    memcpy(&magic, binary, sizeof(magic));
+    ThrowIf(magic != 0x07230203u, "Invalid SPIR-V binary header");
+
+    spirv.assign(binary, binary + size);
+    Construct();
+}
+
 Shader::~Shader()
 {
     if (device)

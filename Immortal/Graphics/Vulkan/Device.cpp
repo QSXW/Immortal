@@ -167,6 +167,9 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
 		extension->primitiveFragmentShadingRateMeshShader = VK_FALSE;
     }
 
+    // Both offline and runtime DXC SPIR-V use scalar buffer layouts.
+    physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceScalarBlockLayoutFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES);
+
     RequestDescriptorHeapFeatures();
 
     VkDeviceCreateInfo createInfo{};
@@ -401,6 +404,17 @@ SuperSampler *Device::CreateSampler(Filter mipFilter, Filter minFilter, Filter m
 SuperShader *Device::CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint, const ShaderMacro *pMacro, uint32_t numMacro)
 {
     return new Shader{ this, name, stage, source, entryPoint };
+}
+
+SuperShader *Device::CreateShader(ShaderStage stage, ShaderBinaryType type, const uint8_t *binary, uint32_t size)
+{
+    if (type != ShaderBinaryType::SPIRV)
+    {
+        LOG::ERR("Vulkan only supports SPIR-V shader binaries");
+        return nullptr;
+    }
+
+    return new Shader{ this, stage, binary, size };
 }
 
 SuperGraphicsPipeline *Device::CreateGraphicsPipeline()

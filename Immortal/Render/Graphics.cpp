@@ -4,6 +4,11 @@
 #include "Framework/Timer.h"
 #include "FileSystem/Stream.h"
 
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <limits>
+
 #include <filesystem>
 
 namespace Immortal
@@ -109,10 +114,17 @@ Device *Graphics::GetDevice()
     return This->device;
 }
 
-const FileSystem::Path &Graphics::GetShaderAssetPath()
+const FileSystem::Path &Graphics::GetShaderAssetPath(ShaderBinaryType type)
 {
-    static const FileSystem::Path &kShaderAssetPath = "Assets/Shaders/hlsl";
-    return kShaderAssetPath;
+    static const FileSystem::Path kDxilAssetPath = "Assets/Shaders/dxil";
+    static const FileSystem::Path kSpirvAssetPath = "Assets/Shaders/spirv";
+    return type == ShaderBinaryType::SPIRV ? kSpirvAssetPath : kDxilAssetPath;
+}
+
+const FileSystem::Path &Graphics::GetShaderSourceAssetPath()
+{
+    static const FileSystem::Path &kShaderSourceAssetPath = "Assets/Shaders/hlsl";
+    return kShaderSourceAssetPath;
 }
 
 void Graphics::ConstructGlobalVariables()
@@ -740,22 +752,41 @@ std::string Graphics::ReadShaderSource(const String &filepath)
     return source;
 }
 
-Shader *Graphics::CreateShaderFromDXIL(Device *device, const Path &path, ShaderStage stage)
+static Shader *CreateShaderFromBinary(Device *device, const FileSystem::Path &path, ShaderStage stage, ShaderBinaryType type)
 {
-	Stream stream{path, Stream::Mode::Read};
-	if (!stream.Readable())
+	std::ifstream stream{path, std::ios::binary | std::ios::ate};
+	if (!stream)
 	{
 		return nullptr;
 	}
 
-	std::vector<uint8_t> dxil;
-	stream.Read(dxil);
-	return device->CreateShader(stage, ShaderBinaryType::DXIL, dxil.data(), (uint32_t)dxil.size());
+	const std::streamoff size = stream.tellg();
+	if (size <= 0 || size > (std::numeric_limits<uint32_t>::max)())
+	{
+		return nullptr;
+	}
+	std::vector<uint8_t> binary(static_cast<size_t>(size));
+	stream.seekg(0);
+	if (!stream.read(reinterpret_cast<char *>(binary.data()), static_cast<std::streamsize>(size)))
+	{
+		return nullptr;
+	}
+	return device->CreateShader(stage, type, binary.data(), static_cast<uint32_t>(binary.size()));
+}
+
+Shader *Graphics::CreateShaderFromDXIL(Device *device, const Path &path, ShaderStage stage)
+{
+	return CreateShaderFromBinary(device, path, stage, ShaderBinaryType::DXIL);
+}
+
+Shader *Graphics::CreateShaderFromSPIRV(Device *device, const Path &path, ShaderStage stage)
+{
+	return CreateShaderFromBinary(device, path, stage, ShaderBinaryType::SPIRV);
 }
 
 static FileSystem::Path ResolveShaderHlslPath(const std::string &name)
 {
-	const FileSystem::Path &assetRoot = Graphics::GetShaderAssetPath();
+	const FileSystem::Path &assetRoot = Graphics::GetShaderSourceAssetPath();
 	FileSystem::Path direct = assetRoot / (name + ".hlsl");
 	if (std::filesystem::exists(direct))
 	{
@@ -785,13 +816,25 @@ static FileSystem::Path ResolveShaderHlslPath(const std::string &name)
 	return {};
 }
 
-Shader *Graphics::GetShaderByName(const std::string &name, ShaderStage stage, const std::string &entryPoint)
+Shader *Graphics::GetShaderByName(
+    const std::string &name,
+    ShaderStage stage,
+    const std::string &entryPoint,
+    const ShaderMacro *pMacro,
+    uint32_t numMacro)
 {
 	auto *device = Graphics::GetDevice();
-	const FileSystem::Path dxilPath = Graphics::GetShaderAssetPath() / (name + ".dxil");
-	if (device->GetBackendAPI() == BackendAPI::D3D12 && std::filesystem::exists(dxilPath))
+	const auto api = device->GetBackendAPI();
+    // Offline SPIR-V has fixed storage-image formats. Flexible compute images
+    // use the capability-selected source variant and Vulkan's versioned cache.
+    const bool flexibleCompute = api == BackendAPI::Vulkan && stage == ShaderStage::Compute &&
+        device->SupportsFlexibleStorageImageFormats();
+	if (api == BackendAPI::D3D12 || (api == BackendAPI::Vulkan && !flexibleCompute))
 	{
-		if (Shader *shader = Graphics::CreateShaderFromDXIL(device, dxilPath, stage))
+		const bool isVulkan = api == BackendAPI::Vulkan;
+		const auto binaryType = isVulkan ? ShaderBinaryType::SPIRV : ShaderBinaryType::DXIL;
+		const FileSystem::Path binaryPath = Graphics::GetShaderAssetPath(binaryType) / (name + (isVulkan ? ".spv" : ".dxil"));
+		if (Shader *shader = CreateShaderFromBinary(device, binaryPath, stage, binaryType))
 		{
 			return shader;
 		}
@@ -800,22 +843,26 @@ Shader *Graphics::GetShaderByName(const std::string &name, ShaderStage stage, co
 	FileSystem::Path hlslPath = ResolveShaderHlslPath(name);
 	if (hlslPath.empty())
 	{
-		LOG::ERR("GetShaderByName: no dxil or hlsl for `{}`", name.c_str());
+		LOG::ERR("GetShaderByName: no compatible shader binary or hlsl for `{}`", name.c_str());
 		return nullptr;
 	}
 
-	std::string source = Graphics::ReadShaderSource(hlslPath.string());
+	std::string source = Graphics::ReadShaderSource(String{hlslPath});
 	if (source.empty())
 	{
 		return nullptr;
 	}
 
-	return device->CreateShader(name, stage, source, entryPoint);
+    return device->CreateShader(name, stage, source, entryPoint, pMacro, numMacro);
 }
 
-Shader *Graphics::CreateShaderByName(const std::string &name, const std::string &entryPoint)
+Shader *Graphics::CreateShaderByName(
+    const std::string &name,
+    const std::string &entryPoint,
+    const ShaderMacro *pMacro,
+    uint32_t numMacro)
 {
-	return Graphics::GetShaderByName(name, ShaderStage::Compute, entryPoint);
+	return Graphics::GetShaderByName(name, ShaderStage::Compute, entryPoint, pMacro, numMacro);
 }
 
 }

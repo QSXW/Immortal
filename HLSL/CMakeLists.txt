@@ -23,7 +23,7 @@ set(COMPUTE_HLSL_VARIANT_SOURCE_FILES
 )
 
 set(GRAPHICS_HLSL_FILES
-    render2d.hlsl
+    Render2D.hlsl
 )
 
 # The meshlet/frame-graph shader package is owned by ImmortalEditor.
@@ -55,18 +55,21 @@ source_group("\\" FILES
 
 # Match copy target: multi-config uses $<CONFIG>; single-config uses CMAKE_BUILD_TYPE (Ninja has empty $<CONFIG>).
 if(CMAKE_CONFIGURATION_TYPES)
-    set(SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/$<CONFIG>/Assets/Shaders/hlsl")
+    set(SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/$<CONFIG>/Assets/Shaders/dxil")
+    set(HLSL_OUTPUT_DIR "${CMAKE_BINARY_DIR}/$<CONFIG>/Assets/Shaders/hlsl")
 else()
     set(_shader_bt "${CMAKE_BUILD_TYPE}")
     if(NOT _shader_bt)
         set(_shader_bt "Debug")
     endif()
-    set(SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/${_shader_bt}/Assets/Shaders/hlsl")
+    set(SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/${_shader_bt}/Assets/Shaders/dxil")
+    set(HLSL_OUTPUT_DIR "${CMAKE_BINARY_DIR}/${_shader_bt}/Assets/Shaders/hlsl")
 endif()
 
 add_shader_library(${PROJECT_NAME}
     HLSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}"
     OUTPUT_DIR "${SHADER_OUTPUT_DIR}"
+    HLSL_OUTPUT_DIR "${HLSL_OUTPUT_DIR}"
     COMPUTE "${COMPUTE_HLSL_FILES}" "${COMPUTE_HLSL_VARIANTS}"
     GRAPHICS "${GRAPHICS_HLSL_FILES}"
     GRAPHICS_MESH "${GRAPHICS_MESH_HLSL_FILES}"

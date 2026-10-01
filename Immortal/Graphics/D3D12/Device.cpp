@@ -333,8 +333,8 @@ Pipeline *Device::GetPipeline(const std::string &name)
 	};
 
 	static const std::unordered_map<std::string, PipelineCreateInfo> pipelineCreateInfos = {
-		{ "GenerateMipMaps",     { "Assets/Shaders/hlsl/generatemipmaps",      ShaderStage::Compute, "GenerateMipMaps"    } },
-		{ "GenerateMipMapsCube", { "Assets/Shaders/hlsl/generatemipmaps_cube", ShaderStage::Compute, "GenerateMipMapsCube"} }
+		{ "GenerateMipMaps",     { "Assets/Shaders/dxil/generatemipmaps",      ShaderStage::Compute, "GenerateMipMaps"    } },
+		{ "GenerateMipMapsCube", { "Assets/Shaders/dxil/generatemipmaps_cube", ShaderStage::Compute, "GenerateMipMapsCube"} }
 	};
 
 	{
@@ -362,7 +362,7 @@ Pipeline *Device::GetPipeline(const std::string &name)
 	if (!stream.is_open())
 	{
 		dxil = false;
-		path = pipelineCreateInfo.path + std::string{".hlsl"};
+		path = std::filesystem::path{"Assets/Shaders/hlsl"} / (name + ".hlsl");
 		stream.open(path);
 		if (!stream.is_open())
 		{

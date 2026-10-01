@@ -59,12 +59,12 @@ option(
 )
 
 function(add_shader_library TARGET)
-    cmake_parse_arguments(ARG "" "HLSL_DIR;OUTPUT_DIR" "COMPUTE;GRAPHICS;GRAPHICS_MESH;RUNTIME_HLSL" ${ARGN})
+    cmake_parse_arguments(ARG "" "HLSL_DIR;OUTPUT_DIR;SPIRV_OUTPUT_DIR;HLSL_OUTPUT_DIR" "COMPUTE;GRAPHICS;GRAPHICS_MESH;RUNTIME_HLSL" ${ARGN})
     if(NOT ARG_HLSL_DIR)
         message(FATAL_ERROR "add_shader_library(${TARGET}): missing HLSL_DIR <directory with *.hlsl>")
     endif()
     if(NOT ARG_OUTPUT_DIR)
-        message(FATAL_ERROR "add_shader_library(${TARGET}): missing OUTPUT_DIR (e.g. \${CMAKE_BINARY_DIR}/\$<CONFIG>/Assets/Shaders/hlsl)")
+        message(FATAL_ERROR "add_shader_library(${TARGET}): missing OUTPUT_DIR (e.g. \${CMAKE_BINARY_DIR}/\$<CONFIG>/Assets/Shaders/dxil)")
     endif()
     if(NOT DEFINED ARG_COMPUTE)
         set(ARG_COMPUTE "")
@@ -78,8 +78,17 @@ function(add_shader_library TARGET)
     if(NOT DEFINED ARG_RUNTIME_HLSL)
         set(ARG_RUNTIME_HLSL "")
     endif()
+    if(NOT ARG_HLSL_OUTPUT_DIR)
+        set(ARG_HLSL_OUTPUT_DIR "${ARG_OUTPUT_DIR}")
+    endif()
+    if(NOT ARG_SPIRV_OUTPUT_DIR)
+        get_filename_component(_shader_output_root "${ARG_OUTPUT_DIR}" DIRECTORY)
+        set(ARG_SPIRV_OUTPUT_DIR "${_shader_output_root}/spirv")
+    endif()
+    # Match the runtime DXC buffer layout; Vulkan consumes these binaries directly.
+    set(_spirv_flags "-spirv" "-fspv-target-env=vulkan1.2" "-fvk-use-scalar-layout" "-fvk-s-shift" "128" "0")
     add_library(${TARGET} INTERFACE)
-    # Prefer a resolved dxc so CMake actually emits .dxil (PATH may omit Vulkan SDK / Windows Kit).
+    # Prefer a resolved dxc (PATH may omit Vulkan SDK / Windows Kit).
     find_program(
         IMMORTAL_DXC_EXECUTABLE
         NAMES dxc dxc.exe
@@ -89,10 +98,10 @@ function(add_shader_library TARGET)
     )
     if(IMMORTAL_DXC_EXECUTABLE)
         set(DXC_EXE "${IMMORTAL_DXC_EXECUTABLE}")
-        message(STATUS "${TARGET}: HLSL -> DXIL using `${DXC_EXE}`")
+        message(STATUS "${TARGET}: HLSL -> DXIL + SPIR-V using `${DXC_EXE}`")
     else()
         set(DXC_EXE "dxc")
-        message(WARNING "${TARGET}: `dxc` not found via CMAKE_PROGRAM_PATH/VULKAN_SDK; falling back to `dxc` on PATH. Install Vulkan SDK or add dxc to PATH to generate .dxil.")
+        message(WARNING "${TARGET}: `dxc` not found via CMAKE_PROGRAM_PATH/VULKAN_SDK; falling back to `dxc` on PATH. Install Vulkan SDK or add dxc to PATH to generate .dxil and .spv.")
     endif()
     get_filename_component(_hlsl_src_norm "${ARG_HLSL_DIR}" ABSOLUTE)
     set(_copy_tgt "${TARGET}_copy_hlsl_sources")
@@ -103,7 +112,7 @@ function(add_shader_library TARGET)
     set(_staged_hlsl_files "")
     if(IMMORTAL_STAGE_ALL_HLSL_SOURCES)
         set(_staged_hlsl_files ${_hlsl_glob})
-        set(_stage_hlsl_comment "Stage all HLSL sources -> ${ARG_OUTPUT_DIR}")
+        set(_stage_hlsl_comment "Stage all HLSL sources -> ${ARG_HLSL_OUTPUT_DIR}")
     else()
         foreach(_runtime_hlsl ${ARG_RUNTIME_HLSL})
             if(IS_ABSOLUTE "${_runtime_hlsl}")
@@ -118,7 +127,7 @@ function(add_shader_library TARGET)
             list(APPEND _staged_hlsl_files "${_runtime_hlsl_abs}")
         endforeach()
         list(REMOVE_DUPLICATES _staged_hlsl_files)
-        set(_stage_hlsl_comment "Stage runtime-only HLSL sources -> ${ARG_OUTPUT_DIR}")
+        set(_stage_hlsl_comment "Stage runtime-only HLSL sources -> ${ARG_HLSL_OUTPUT_DIR}")
     endif()
 
     set(_copy_hlsl_cmds "")
@@ -126,16 +135,16 @@ function(add_shader_library TARGET)
         get_filename_component(_hname "${_hf}" NAME)
         list(FIND _staged_hlsl_files "${_hf}" _staged_hlsl_index)
         if(_staged_hlsl_index LESS 0)
-            list(APPEND _copy_hlsl_cmds COMMAND ${CMAKE_COMMAND} -E remove -f "${ARG_OUTPUT_DIR}/${_hname}")
+            list(APPEND _copy_hlsl_cmds COMMAND ${CMAKE_COMMAND} -E remove -f "${ARG_HLSL_OUTPUT_DIR}/${_hname}")
         endif()
     endforeach()
     foreach(_hf ${_staged_hlsl_files})
         get_filename_component(_hname "${_hf}" NAME)
-        list(APPEND _copy_hlsl_cmds COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_hf}" "${ARG_OUTPUT_DIR}/${_hname}")
+        list(APPEND _copy_hlsl_cmds COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_hf}" "${ARG_HLSL_OUTPUT_DIR}/${_hname}")
     endforeach()
     add_custom_target(
         ${_copy_tgt}
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_HLSL_OUTPUT_DIR}"
         ${_copy_hlsl_cmds}
         COMMENT "${_stage_hlsl_comment}"
     )
@@ -145,6 +154,7 @@ function(add_shader_library TARGET)
     foreach(_compute_item ${ARG_COMPUTE})
         string(REPLACE "|" ";" _compute_segments "${_compute_item}")
         list(LENGTH _compute_segments _compute_segment_count)
+        set(_compute_def_flags "")
         list(GET _compute_segments 0 HLSL_FILE)
         if(_compute_segment_count GREATER 1)
             list(GET _compute_segments 1 _compute_entry)
@@ -161,24 +171,31 @@ function(add_shader_library TARGET)
             set(_compute_output_name "${FILE_NAME}_${_compute_entry}")
         endif()
         string(MAKE_C_IDENTIFIER "${_compute_output_name}" _compute_target_name)
+        if(_compute_segment_count GREATER 3)
+            list(GET _compute_segments 3 _compute_define)
+            list(APPEND _compute_def_flags "-D${_compute_define}")
+        endif()
         set(DXIL_OUTPUT "${ARG_OUTPUT_DIR}/${_compute_output_name}.dxil")
-        list(APPEND _shader_outputs "${DXIL_OUTPUT}")
+        set(SPIRV_OUTPUT "${ARG_SPIRV_OUTPUT_DIR}/${_compute_output_name}.spv")
+        list(APPEND _shader_outputs "${DXIL_OUTPUT}" "${SPIRV_OUTPUT}")
 
-        add_custom_target(
-            compile_${_compute_target_name}_hlsl
+        add_custom_command(
+            OUTPUT "${DXIL_OUTPUT}" "${SPIRV_OUTPUT}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}" "${ARG_SPIRV_OUTPUT_DIR}"
             COMMAND ${CMAKE_COMMAND} -E echo "${DXC_EXE} -Wignored-attributes -T cs_6_0 -E ${_compute_entry} -Fo ${DXIL_OUTPUT} ${HLSL_FILE}"
             COMMAND "${DXC_EXE}"
                     "-Wignored-attributes"
+                    ${_compute_def_flags}
                     "-T" "cs_6_0"
                     "-E" "${_compute_entry}"
                     "-Fo" "${DXIL_OUTPUT}"
                     "${HLSL_FILE}"
+            COMMAND "${DXC_EXE}" ${_spirv_flags} ${_compute_def_flags} "-T" "cs_6_0" "-E" "${_compute_entry}" "-Fo" "${SPIRV_OUTPUT}" "${HLSL_FILE}"
             DEPENDS "${HLSL_FILE}"
-            COMMENT "Compile ${FILE_NAME}.hlsl (cs_6_0 ${_compute_entry}) -> ${DXIL_OUTPUT}"
+            COMMENT "Compile ${FILE_NAME}.hlsl (cs_6_0 ${_compute_entry}) -> DXIL + SPIR-V"
+            VERBATIM
         )
-        list(APPEND _shader_agg_deps compile_${_compute_target_name}_hlsl)
-        add_dependencies(compile_${_compute_target_name}_hlsl ${_copy_tgt})
-        set_property(TARGET compile_${_compute_target_name}_hlsl PROPERTY FOLDER "${TARGET}")
+        list(APPEND _shader_agg_deps "${DXIL_OUTPUT}" "${SPIRV_OUTPUT}")
     endforeach()
     set(_gfx_vs_built "")
     foreach(_gfx_item ${ARG_GRAPHICS})
@@ -199,40 +216,43 @@ function(add_shader_library TARGET)
         get_filename_component(_gfx_hlsl_abs "${HLSL_FILE}" ABSOLUTE)
         get_filename_component(FILE_NAME "${_gfx_hlsl_abs}" NAME_WE)
         set(VS_OUT "${ARG_OUTPUT_DIR}/${FILE_NAME}_VS.dxil")
+        set(VS_SPIRV_OUT "${ARG_SPIRV_OUTPUT_DIR}/${FILE_NAME}_VS.spv")
         if(_ps_entry STREQUAL "PSMain")
             set(PS_OUT "${ARG_OUTPUT_DIR}/${FILE_NAME}_PS.dxil")
+            set(PS_SPIRV_OUT "${ARG_SPIRV_OUTPUT_DIR}/${FILE_NAME}_PS.spv")
         else()
             set(PS_OUT "${ARG_OUTPUT_DIR}/${FILE_NAME}_${_ps_entry}.dxil")
+            set(PS_SPIRV_OUT "${ARG_SPIRV_OUTPUT_DIR}/${FILE_NAME}_${_ps_entry}.spv")
         endif()
         string(MAKE_C_IDENTIFIER "${_ps_entry}" _ps_id)
-        set(_gfx_vs_target "compile_${FILE_NAME}_gfx_vs_hlsl")
         list(FIND _gfx_vs_built "${_gfx_hlsl_abs}" _gfx_vs_idx)
         if(_gfx_vs_idx LESS 0)
             list(APPEND _gfx_vs_built "${_gfx_hlsl_abs}")
-            list(APPEND _shader_outputs "${VS_OUT}")
-            add_custom_target(
-                ${_gfx_vs_target}
+            list(APPEND _shader_outputs "${VS_OUT}" "${VS_SPIRV_OUT}")
+            add_custom_command(
+                OUTPUT "${VS_OUT}" "${VS_SPIRV_OUT}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}" "${ARG_SPIRV_OUTPUT_DIR}"
                 COMMAND ${CMAKE_COMMAND} -E echo "${DXC_EXE} ${FILE_NAME}.hlsl -> VS dxil (vs_6_0 VSMain)"
                 COMMAND "${DXC_EXE}" "-Wignored-attributes" ${_gfx_dxc_def_flags} "-T" "vs_6_0" "-E" "VSMain" "-Fo" "${VS_OUT}" "${_gfx_hlsl_abs}"
+                COMMAND "${DXC_EXE}" ${_spirv_flags} ${_gfx_dxc_def_flags} "-T" "vs_6_0" "-E" "VSMain" "-Fo" "${VS_SPIRV_OUT}" "${_gfx_hlsl_abs}"
                 DEPENDS "${_gfx_hlsl_abs}"
-                COMMENT "Compile ${FILE_NAME}.hlsl (vs_6_0 VSMain) -> ${VS_OUT}"
+                COMMENT "Compile ${FILE_NAME}.hlsl (vs_6_0 VSMain) -> DXIL + SPIR-V"
+                VERBATIM
             )
-            list(APPEND _shader_agg_deps ${_gfx_vs_target})
-            add_dependencies(${_gfx_vs_target} ${_copy_tgt})
-            set_property(TARGET ${_gfx_vs_target} PROPERTY FOLDER "${TARGET}")
+            list(APPEND _shader_agg_deps "${VS_OUT}" "${VS_SPIRV_OUT}")
         endif()
-        list(APPEND _shader_outputs "${PS_OUT}")
-        add_custom_target(
-            compile_${FILE_NAME}_gfx_${_ps_id}_hlsl
+        list(APPEND _shader_outputs "${PS_OUT}" "${PS_SPIRV_OUT}")
+        add_custom_command(
+            OUTPUT "${PS_OUT}" "${PS_SPIRV_OUT}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}" "${ARG_SPIRV_OUTPUT_DIR}"
             COMMAND ${CMAKE_COMMAND} -E echo "${DXC_EXE} ${FILE_NAME}.hlsl -> PS dxil (ps_6_0 ${_ps_entry})"
             COMMAND "${DXC_EXE}" "-Wignored-attributes" ${_gfx_dxc_def_flags} "-T" "ps_6_0" "-E" "${_ps_entry}" "-Fo" "${PS_OUT}" "${_gfx_hlsl_abs}"
+            COMMAND "${DXC_EXE}" ${_spirv_flags} ${_gfx_dxc_def_flags} "-T" "ps_6_0" "-E" "${_ps_entry}" "-Fo" "${PS_SPIRV_OUT}" "${_gfx_hlsl_abs}"
             DEPENDS "${_gfx_hlsl_abs}"
-            COMMENT "Compile ${FILE_NAME}.hlsl (ps_6_0 ${_ps_entry}) -> ${PS_OUT}"
+            COMMENT "Compile ${FILE_NAME}.hlsl (ps_6_0 ${_ps_entry}) -> DXIL + SPIR-V"
+            VERBATIM
         )
-        list(APPEND _shader_agg_deps compile_${FILE_NAME}_gfx_${_ps_id}_hlsl)
-        add_dependencies(compile_${FILE_NAME}_gfx_${_ps_id}_hlsl ${_copy_tgt})
-        add_dependencies(compile_${FILE_NAME}_gfx_${_ps_id}_hlsl ${_gfx_vs_target})
-        set_property(TARGET compile_${FILE_NAME}_gfx_${_ps_id}_hlsl PROPERTY FOLDER "${TARGET}")
+        list(APPEND _shader_agg_deps "${PS_OUT}" "${PS_SPIRV_OUT}")
     endforeach()
 
     # Mesh + pixel (same source file; MS compiled once per file, PS per GRAPHICS_MESH line).
@@ -250,79 +270,61 @@ function(add_shader_library TARGET)
         get_filename_component(_mesh_hlsl_abs "${HLSL_FILE}" ABSOLUTE)
         get_filename_component(FILE_NAME "${_mesh_hlsl_abs}" NAME_WE)
         set(MS_OUT "${ARG_OUTPUT_DIR}/${FILE_NAME}_MS.dxil")
+        set(MS_SPIRV_OUT "${ARG_SPIRV_OUTPUT_DIR}/${FILE_NAME}_MS.spv")
         if(_ps_entry STREQUAL "PSMain")
             set(PS_OUT "${ARG_OUTPUT_DIR}/${FILE_NAME}_PS.dxil")
+            set(PS_SPIRV_OUT "${ARG_SPIRV_OUTPUT_DIR}/${FILE_NAME}_PS.spv")
         else()
             set(PS_OUT "${ARG_OUTPUT_DIR}/${FILE_NAME}_${_ps_entry}.dxil")
+            set(PS_SPIRV_OUT "${ARG_SPIRV_OUTPUT_DIR}/${FILE_NAME}_${_ps_entry}.spv")
         endif()
 
         list(FIND _mesh_ms_built "${_mesh_hlsl_abs}" _ms_idx)
         if(_ms_idx LESS 0)
             list(APPEND _mesh_ms_built "${_mesh_hlsl_abs}")
-            list(APPEND _shader_outputs "${MS_OUT}")
-            add_custom_target(
-                compile_${FILE_NAME}_mesh_ms_hlsl
+            list(APPEND _shader_outputs "${MS_OUT}" "${MS_SPIRV_OUT}")
+            add_custom_command(
+                OUTPUT "${MS_OUT}" "${MS_SPIRV_OUT}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}" "${ARG_SPIRV_OUTPUT_DIR}"
                 COMMAND ${CMAKE_COMMAND} -E echo "${DXC_EXE} ${FILE_NAME}.hlsl -> MS dxil (ms_6_5 MSMain)"
                 COMMAND "${DXC_EXE}" "-Wignored-attributes" "-T" "ms_6_5" "-E" "MSMain" "-Fo" "${MS_OUT}" "${_mesh_hlsl_abs}"
+                COMMAND "${DXC_EXE}" ${_spirv_flags} "-T" "ms_6_5" "-E" "MSMain" "-Fo" "${MS_SPIRV_OUT}" "${_mesh_hlsl_abs}"
                 DEPENDS "${_mesh_hlsl_abs}"
-                COMMENT "Compile ${FILE_NAME}.hlsl (ms_6_5 MSMain) -> ${MS_OUT}"
+                COMMENT "Compile ${FILE_NAME}.hlsl (ms_6_5 MSMain) -> DXIL + SPIR-V"
+                VERBATIM
             )
-            list(APPEND _shader_agg_deps compile_${FILE_NAME}_mesh_ms_hlsl)
-            add_dependencies(compile_${FILE_NAME}_mesh_ms_hlsl ${_copy_tgt})
-            set_property(TARGET compile_${FILE_NAME}_mesh_ms_hlsl PROPERTY FOLDER "${TARGET}")
+            list(APPEND _shader_agg_deps "${MS_OUT}" "${MS_SPIRV_OUT}")
         endif()
 
         string(MAKE_C_IDENTIFIER "${_ps_entry}" _ps_id)
-        list(APPEND _shader_outputs "${PS_OUT}")
-        add_custom_target(
-            compile_${FILE_NAME}_mesh_ps_${_ps_id}_hlsl
+        list(APPEND _shader_outputs "${PS_OUT}" "${PS_SPIRV_OUT}")
+        add_custom_command(
+            OUTPUT "${PS_OUT}" "${PS_SPIRV_OUT}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}" "${ARG_SPIRV_OUTPUT_DIR}"
             COMMAND ${CMAKE_COMMAND} -E echo "${DXC_EXE} ${FILE_NAME}.hlsl -> PS dxil (ps_6_1 ${_ps_entry})"
             COMMAND "${DXC_EXE}" "-Wignored-attributes" "-T" "ps_6_1" "-E" "${_ps_entry}" "-Fo" "${PS_OUT}" "${_mesh_hlsl_abs}"
+            COMMAND "${DXC_EXE}" ${_spirv_flags} "-T" "ps_6_1" "-E" "${_ps_entry}" "-Fo" "${PS_SPIRV_OUT}" "${_mesh_hlsl_abs}"
             DEPENDS "${_mesh_hlsl_abs}"
-            COMMENT "Compile ${FILE_NAME}.hlsl (ps_6_1 ${_ps_entry}) -> ${PS_OUT}"
+            COMMENT "Compile ${FILE_NAME}.hlsl (ps_6_1 ${_ps_entry}) -> DXIL + SPIR-V"
+            VERBATIM
         )
-        list(APPEND _shader_agg_deps compile_${FILE_NAME}_mesh_ps_${_ps_id}_hlsl)
-        add_dependencies(compile_${FILE_NAME}_mesh_ps_${_ps_id}_hlsl ${_copy_tgt})
-        add_dependencies(compile_${FILE_NAME}_mesh_ps_${_ps_id}_hlsl compile_${FILE_NAME}_mesh_ms_hlsl)
-        set_property(TARGET compile_${FILE_NAME}_mesh_ps_${_ps_id}_hlsl PROPERTY FOLDER "${TARGET}")
+        list(APPEND _shader_agg_deps "${PS_OUT}" "${PS_SPIRV_OUT}")
     endforeach()
 
     list(REMOVE_DUPLICATES _shader_outputs)
-    set(_shader_validation_script "${CMAKE_CURRENT_BINARY_DIR}/validate_${TARGET}_shaders_$<CONFIG>.cmake")
-    set(_shader_validation_content "set(_shader_outputs\n")
-    foreach(_shader_output ${_shader_outputs})
-        string(APPEND _shader_validation_content "    [==[${_shader_output}]==]\n")
-    endforeach()
-    string(APPEND _shader_validation_content [=[
-)
-set(_missing_outputs)
-foreach(_shader_output IN LISTS _shader_outputs)
-    if(NOT EXISTS "${_shader_output}")
-        list(APPEND _missing_outputs "${_shader_output}")
-        continue()
-    endif()
-    file(SIZE "${_shader_output}" _shader_size)
-    if(_shader_size EQUAL 0)
-        list(APPEND _missing_outputs "${_shader_output} (empty)")
-    endif()
-endforeach()
-if(_missing_outputs)
-    list(JOIN _missing_outputs "\n  " _missing_text)
-    message(FATAL_ERROR "Shader package is incomplete. Missing or empty DXIL files:\n  ${_missing_text}")
-endif()
-list(LENGTH _shader_outputs _shader_count)
-message(STATUS "Validated ${_shader_count} DXIL shader assets")
-]=])
-    file(GENERATE
-        OUTPUT "${_shader_validation_script}"
-        CONTENT "${_shader_validation_content}")
+    set(_shader_stamp "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}_build_shaders_$<CONFIG>.stamp")
+    add_custom_command(
+        OUTPUT "${_shader_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_shader_stamp}"
+        DEPENDS ${_shader_outputs}
+        COMMENT "Update shader stamp for ${TARGET}"
+        VERBATIM
+    )
 
     add_custom_target(
         ${TARGET}_build_shaders
-        COMMAND ${CMAKE_COMMAND} -P "${_shader_validation_script}"
-        DEPENDS ${_shader_agg_deps}
-        COMMENT "Shader pipeline for ${TARGET} (copy HLSL + compile and validate DXIL)"
-        VERBATIM
+        DEPENDS ${_shader_agg_deps} "${_shader_stamp}"
+        COMMENT "Shader pipeline for ${TARGET} (copy HLSL + compile DXIL + SPIR-V)"
     )
     set_property(TARGET ${TARGET}_build_shaders PROPERTY FOLDER "${TARGET}")
     add_dependencies(${TARGET} ${TARGET}_build_shaders)
