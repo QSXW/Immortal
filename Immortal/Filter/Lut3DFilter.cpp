@@ -82,6 +82,12 @@ static inline const char *GetEntryPoint(Lut3DFilter::Type type)
         case Lut3DFilter::Type::Trilinear:
             return "InterpolateTrilinear";
 
+        case Lut3DFilter::Type::Tetrahedral:
+            return "InterpolateTetrahedral";
+
+        case Lut3DFilter::Type::Tricubic:
+            return "InterpolateTricubic";
+
         default:
             return nullptr;
     }
@@ -96,6 +102,12 @@ static inline const char *GetShaderName(Lut3DFilter::Type type)
 
         case Lut3DFilter::Type::Trilinear:
             return "lut_trilinear";
+
+        case Lut3DFilter::Type::Tetrahedral:
+            return "lut_tetrahedral";
+
+        case Lut3DFilter::Type::Tricubic:
+            return "lut_tricubic";
 
         default:
             return nullptr;

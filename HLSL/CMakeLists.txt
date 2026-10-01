@@ -16,6 +16,8 @@ set(COMPUTE_HLSL_VARIANTS
     "${HLSL_DIR}/GaussianBlur.hlsl|Blur|GaussianBlur"
     "${HLSL_DIR}/lut.hlsl|InterpolateNearest|lut_nearest"
     "${HLSL_DIR}/lut.hlsl|InterpolateTrilinear|lut_trilinear"
+    "${HLSL_DIR}/lut.hlsl|InterpolateTetrahedral|lut_tetrahedral"
+    "${HLSL_DIR}/lut.hlsl|InterpolateTricubic|lut_tricubic"
 )
 set(COMPUTE_HLSL_VARIANT_SOURCE_FILES
     "${HLSL_DIR}/GaussianBlur.hlsl"

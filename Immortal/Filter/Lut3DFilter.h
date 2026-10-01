@@ -17,7 +17,9 @@ public:
 	enum class Type
 	{
 		Nearest,
-		Trilinear
+		Trilinear,
+		Tetrahedral,
+		Tricubic
 	};
 
 public:
