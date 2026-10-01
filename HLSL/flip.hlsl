@@ -4,7 +4,13 @@
  * This library is distributed under the Apache-2.0 license.
  */
 
+#if defined(IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS)
+[[vk::image_format("unknown")]]
+#endif
 RWTexture2D<unorm float4> InputImage0 : register(u0);
+#if defined(IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS)
+[[vk::image_format("unknown")]]
+#endif
 RWTexture2D<float4> OutputImage : register(u1);
 
 [numthreads(32, 32, 1)]

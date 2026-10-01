@@ -1168,6 +1168,12 @@ public:
 
     virtual BackendAPI GetBackendAPI() override;
 
+    bool SupportsFlexibleStorageImageFormats() const override
+    {
+        return physicalDevice->RequestedFeatures.shaderStorageImageReadWithoutFormat &&
+            physicalDevice->RequestedFeatures.shaderStorageImageWriteWithoutFormat;
+    }
+
     virtual SuperQueue *CreateQueue(QueueType type, QueuePriority priority) override;
 
 	virtual SuperCommandBuffer *CreateCommandBuffer(QueueType type) override;

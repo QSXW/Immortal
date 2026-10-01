@@ -1,5 +1,8 @@
 Texture2D<float4> Src : register(t0);
 
+#if defined(IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS)
+[[vk::image_format("unknown")]]
+#endif
 RWTexture2D<float4> Dst : register(u1);
 
 SamplerState Sampler : register(s0);

@@ -5,6 +5,9 @@
  */
 
 Texture2D<unorm float4> InputImage0 : register(t0);
+#if defined(IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS)
+[[vk::image_format("unknown")]]
+#endif
 RWTexture2D<float4> OutputImage : register(u1);
 StructuredBuffer<float3> Lut : register(t2);
 

@@ -139,6 +139,14 @@ bool DirectXShaderCompiler::Compile(const std::string     &name,
     if (binaryType == ShaderBinaryType::SPIRV)
     {
 		arguments.emplace_back(L"-spirv");
+        if (storageImageWithoutFormat)
+        {
+            // The bundled DXC 1.7 supports vk::image_format attributes but
+            // predates -fspv-use-unknown-image-format. Only float RGBA image
+            // declarations opt in; typed integer/atomic buffers stay typed.
+            arguments.emplace_back(L"-D");
+            arguments.emplace_back(L"IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS=1");
+        }
     }
 
     DxcBuffer buffer = {

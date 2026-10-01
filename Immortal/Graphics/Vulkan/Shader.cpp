@@ -13,13 +13,20 @@ namespace Immortal
 namespace Vulkan
 {
 
+static constexpr const char *SpirvCacheVersion = "vulkan-storage-image-formats-v3";
+
+static std::string GetSpirvCacheName(const std::string &shaderName)
+{
+    return shaderName + ":" + SpirvCacheVersion;
+}
+
 void CacheSpirv(const std::filesystem::path &path, const std::string &shaderName, const std::string &src, const std::vector<uint8_t> &spirv, uint32_t identifierSize, const uint8_t *identifier)
 {
     if (path.empty())
     {
         return;
     }
-    const std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + ".spirv";
+    const std::string filename = std::to_string(std::hash<std::string>{}(GetSpirvCacheName(shaderName))) + ".spirv";
     RF rf{ path / filename, Stream::Mode::Write };
 
     if (!rf.Writable())
@@ -41,7 +48,7 @@ bool ReadSpirv(const std::filesystem::path &path, const std::string &shaderName,
     {
         return false;
     }
-    const std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + ".spirv";
+    const std::string filename = std::to_string(std::hash<std::string>{}(GetSpirvCacheName(shaderName))) + ".spirv";
     RF rf{ path / filename, Stream::Mode::Read };
     if (!rf.Readable())
     {
@@ -182,6 +189,8 @@ void Shader::GetPipelineShaderStageCreateInfo(VkPipelineShaderStageCreateInfo *p
 void Shader::Load(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint)
 {
     const auto &cachePath = device->Get<PhysicalDevice>().Get<Instance>()->GetShaderCacheDirectory();
+    const bool flexibleImageFormats = device->SupportsFlexibleStorageImageFormats();
+    const std::string cacheName = name + (flexibleImageFormats ? ":unformatted" : ":typed");
 
     std::string error;
 	VkShaderModuleCreateInfo createInfo = {
@@ -192,7 +201,7 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 	    .pCode    = nullptr,
 	};
 
-    if (!ReadSpirv(cachePath, name, source, spirv, &identifierSize, identifier))
+    if (!ReadSpirv(cachePath, cacheName, source, spirv, &identifierSize, identifier))
     {
 		DirectXShaderCompiler compiler{};
 		if (!compiler.Compile(name, ShaderSourceType::HLSL, ShaderBinaryType::SPIRV, stage, source.size(), source.data(), entryPoint.c_str(), spirv, error, nullptr, 0, true, flexibleImageFormats))
@@ -211,7 +220,7 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 		    device->GetShaderModuleCreateInfoIdentifierEXT(&createInfo, &shaderModuleIdentifier);
         }
 
-        CacheSpirv(cachePath, name, source, spirv, shaderModuleIdentifier.identifierSize, shaderModuleIdentifier.identifier);
+        CacheSpirv(cachePath, cacheName, source, spirv, shaderModuleIdentifier.identifierSize, shaderModuleIdentifier.identifier);
     }
 
     Construct();
