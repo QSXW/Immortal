@@ -869,6 +869,74 @@ void CommandBuffer::CopyBufferToImage(SuperTexture *_texture, uint32_t subresour
         );
 }
 
+void CommandBuffer::CopyTextureRegion(SuperTexture *_texture, uint32_t subresource, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t z, SuperBuffer *_buffer, size_t bufferRowLength, uint32_t offset)
+{
+    Texture *texture = InterpretAs<Texture>(_texture);
+    Buffer *buffer = InterpretAs<Buffer>(_buffer);
+    if (!texture || !buffer || !width || !height || subresource >= texture->GetMipLevels())
+    {
+        return;
+    }
+
+    const Format format = texture->GetFormat();
+    const size_t texelSize = format.GetTexelSize();
+    const size_t rowPitch = bufferRowLength ? bufferRowLength : size_t(width) * texelSize;
+    if (!texelSize || rowPitch < size_t(width) * texelSize)
+    {
+        return;
+    }
+
+    const VkImageLayout oldLayout = GetTrackedImageLayout(texture);
+    const VkImageLayout newLayout = texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT
+        ? VK_IMAGE_LAYOUT_GENERAL
+        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkImageSubresourceRange subresourceRange{
+        .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel   = subresource,
+        .levelCount     = 1,
+        .baseArrayLayer = 0,
+        .layerCount     = 1,
+    };
+    ImageBarrier barrier{
+        *texture,
+        subresourceRange,
+        oldLayout,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 0u : VkAccessFlags(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT),
+        VK_ACCESS_TRANSFER_WRITE_BIT,
+    };
+    PipelineImageBarrier(
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        &barrier
+    );
+
+    VkBufferImageCopy region{
+        .bufferOffset      = offset,
+        .bufferRowLength   = uint32_t(rowPitch / texelSize),
+        .bufferImageHeight = 0,
+        .imageSubresource  = {
+            .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel       = subresource,
+            .baseArrayLayer = 0,
+            .layerCount     = 1,
+        },
+        .imageOffset       = { int32_t(x), int32_t(y), int32_t(z) },
+        .imageExtent       = { width, height, 1 },
+    };
+    CopyBufferToImage(*buffer, *texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+    SetTrackedImageLayout(texture, newLayout);
+    barrier.Swap();
+    barrier.To(newLayout);
+    barrier.To(VkAccessFlags(VK_ACCESS_SHADER_READ_BIT | (newLayout == VK_IMAGE_LAYOUT_GENERAL ? VK_ACCESS_SHADER_WRITE_BIT : 0)));
+    PipelineImageBarrier(
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        &barrier
+    );
+}
+
 void CommandBuffer::CopyImageToBuffer(SuperBuffer *_buffer, SuperTexture *_texture, uint32_t subresource, size_t bufferRowLength, const Rect2D *pRect)
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
