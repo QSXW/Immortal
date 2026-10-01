@@ -766,11 +766,23 @@ IMGUI_IMPL_API void ImGui_ImplImmortal_RenderDrawData(ImDrawData *drawData, Comm
                     continue;
                 }
 
+                // D3D12 validates the integer scissor rectangle at draw time. A
+                // sub-pixel float rectangle can still collapse to an empty one
+                // after conversion, so validate the values that will be submitted.
+                const uint32_t scissorLeft   = (uint32_t) minClip.x;
+                const uint32_t scissorTop    = (uint32_t) minClip.y;
+                const uint32_t scissorRight  = (uint32_t) maxClip.x;
+                const uint32_t scissorBottom = (uint32_t) maxClip.y;
+                if (scissorRight <= scissorLeft || scissorBottom <= scissorTop)
+                {
+                    continue;
+                }
+
                 Rect2D rect = {
-                    .left   = uint32_t(minClip.x),
-                    .top    = uint32_t(minClip.y),
-                    .right  = uint32_t(maxClip.x),
-                    .bottom = uint32_t(maxClip.y)
+                    .left   = scissorLeft,
+                    .top    = scissorTop,
+                    .right  = scissorRight,
+                    .bottom = scissorBottom
                 };
                 commandBuffer->SetScissors(1, &rect);
 
