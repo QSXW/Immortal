@@ -15,6 +15,8 @@ namespace Immortal
 class ScaleFilter : public FilterNode
 {
 public:
+    Ref<FilterNode> CreateExecutionSnapshot() const override { return CopyExecutionSnapshot(*this); }
+
 	ScaleFilter(
         Device *device,
         Format srcFormat,
@@ -23,9 +25,15 @@ public:
         uint32_t height,
         ColorSpace colorSpace = ColorSpace::BT709,
         bool fullRange = false,
-        uint32_t outputMipLevels = 0);
+        uint32_t outputMipLevels = 0,
+        bool preserveYuv = false);
 
     virtual ~ScaleFilter() override;
+
+    bool SupportsTransientOutput() const override
+    {
+        return true;
+    }
 
     virtual void Run(const std::vector<Ref<Texture>> &input, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread()) override;
 
@@ -35,10 +43,7 @@ protected:
 protected:
 	Device *device;
 
-	Ref<DescriptorSet> descriptorSet;
-
 	Ref<Pipeline> pipeline;
-
     Ref<Sampler> sampler;
 
     Format srcFormat;
@@ -52,6 +57,16 @@ protected:
     int transformIndex;
 
     uint32_t outputMipLevels;
+
+    // Non-zero constructor dimensions describe a requested resize.  They
+    // must survive a graph detaching this node's previous output for reuse.
+    uint32_t requestedWidth = 0;
+    uint32_t requestedHeight = 0;
+
+    // Dolby Vision's RPU supplies the Y'CbCr/IPT-PQ -> RGB matrix. Keep the
+    // decoded code values untouched so DolbyVisionFilter can apply it after
+    // reshaping, matching libplacebo's decode order.
+    bool preserveYuv;
 };
 
 }

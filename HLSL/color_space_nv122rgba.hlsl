@@ -6,7 +6,14 @@
 
 Texture2D<float>     Y    : register(t0);
 Texture2D<float2>    UV   : register(t1);
-RWTexture2D<float4>  RGBA : register(u2);
+#if defined(OUTPUT_RGBA8)
+[[vk::image_format("rgba8")]]
+#elif defined(OUTPUT_RGBA16)
+[[vk::image_format("rgba16")]]
+#elif defined(IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS)
+[[vk::image_format("unknown")]]
+#endif
+RWTexture2D<float4> RGBA : register(u2);
 SamplerState         S    : register(s4);
 
 #define INPUT_TRANSFORM
@@ -24,11 +31,41 @@ struct PushConstant
 [numthreads(32, 32, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
+    uint outputWidth;
+    uint outputHeight;
+    RGBA.GetDimensions(outputWidth, outputHeight);
+    if (DTid.x >= outputWidth || DTid.y >= outputHeight)
+    {
+        return;
+    }
+
     float4 pixel = float4(0, 0, 0, 1.0f);
     float2 uv = (float2(DTid.xy) + 0.5f) * pushConstant.samplingFactor;
 
+    // QSV surfaces are aligned to the decoder's allocation height.  The
+    // visible frame can therefore end before the backing NV12 resource (for
+    // example, 720 visible rows in a 736-row surface).  The luma plane is
+    // addressed directly, but the chroma plane is sampled with normalized
+    // coordinates; clamp it to the visible chroma extent so padded rows do
+    // not become a colored border after YUV conversion.
+    uint chromaWidth;
+    uint chromaHeight;
+    UV.GetDimensions(chromaWidth, chromaHeight);
+    const uint visibleChromaWidth = chromaWidth < outputWidth
+        ? (outputWidth + 1u) >> 1
+        : outputWidth;
+    const uint visibleChromaHeight = chromaHeight < outputHeight
+        ? (outputHeight + 1u) >> 1
+        : outputHeight;
+    const float2 visibleChromaExtent = float2(
+        visibleChromaWidth,
+        visibleChromaHeight);
+    const float2 chromaExtent = float2(chromaWidth, chromaHeight);
+    uv = min(uv, (visibleChromaExtent - 0.5f) / chromaExtent);
+
     pixel.x  = Y[DTid.xy];
     pixel.yz = UV.SampleLevel(S, uv, 0);
+    pixel.xyz *= pushConstant.nomalizedFactor;
 
 #ifdef INPUT_TRANSFORM
     pixel = mul(pixel, pushConstant.transform);

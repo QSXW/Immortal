@@ -13,6 +13,12 @@ set(COMPUTE_HLSL_FILES
 )
 
 set(COMPUTE_HLSL_VARIANTS
+    "${HLSL_DIR}/color_space_nv122rgba.hlsl|main|color_space_nv122rgba_rgba8|OUTPUT_RGBA8"
+    "${HLSL_DIR}/color_space_nv122rgba.hlsl|main|color_space_nv122rgba_rgba16|OUTPUT_RGBA16"
+    "${HLSL_DIR}/color_space_y2102rgba.hlsl|main|color_space_y2102rgba_rgba8|OUTPUT_RGBA8"
+    "${HLSL_DIR}/color_space_y2102rgba.hlsl|main|color_space_y2102rgba_rgba16|OUTPUT_RGBA16"
+    "${HLSL_DIR}/color_space_yuvp2rgba.hlsl|main|color_space_yuvp2rgba_rgba8|OUTPUT_RGBA8"
+    "${HLSL_DIR}/color_space_yuvp2rgba.hlsl|main|color_space_yuvp2rgba_rgba16|OUTPUT_RGBA16"
     "${HLSL_DIR}/GaussianBlur.hlsl|Blur|GaussianBlur"
     "${HLSL_DIR}/lut.hlsl|InterpolateNearest|lut_nearest"
     "${HLSL_DIR}/lut.hlsl|InterpolateTrilinear|lut_trilinear"

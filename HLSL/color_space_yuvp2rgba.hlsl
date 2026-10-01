@@ -7,6 +7,13 @@
 Texture2D<float>    Y    : register(t0);
 Texture2D<float>    U    : register(t1);
 Texture2D<float>    V    : register(t2);
+#if defined(OUTPUT_RGBA8)
+[[vk::image_format("rgba8")]]
+#elif defined(OUTPUT_RGBA16)
+[[vk::image_format("rgba16")]]
+#elif defined(IMMORTAL_FLEXIBLE_STORAGE_IMAGE_FORMATS)
+[[vk::image_format("unknown")]]
+#endif
 RWTexture2D<float4> RGBA : register(u3);
 SamplerState        S    : register(s4);
 
@@ -25,8 +32,38 @@ struct PushConstant
 [numthreads(32, 32, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
+    uint outputWidth;
+    uint outputHeight;
+    RGBA.GetDimensions(outputWidth, outputHeight);
+    if (DTid.x >= outputWidth || DTid.y >= outputHeight)
+    {
+        return;
+    }
+
     float4 pixel = float4(0, 0, 0, 1.0f);
     float2 uv = (float2(DTid.xy) + 0.5f) * pushConstant.samplingFactor;
+
+    // Hardware decoder surfaces may have padded rows beyond the visible
+    // frame.  U/V are normalized samples, so keep their coordinates inside
+    // the visible chroma rectangle instead of sampling decoder padding.
+    uint uWidth;
+    uint uHeight;
+    uint vWidth;
+    uint vHeight;
+    U.GetDimensions(uWidth, uHeight);
+    V.GetDimensions(vWidth, vHeight);
+    const uint visibleChromaWidth = uWidth < outputWidth
+        ? (outputWidth + 1u) >> 1
+        : outputWidth;
+    const uint visibleChromaHeight = uHeight < outputHeight
+        ? (outputHeight + 1u) >> 1
+        : outputHeight;
+    const float2 visibleChromaExtent = float2(
+        visibleChromaWidth,
+        visibleChromaHeight);
+    const float2 visibleChromaMax = visibleChromaExtent - 0.5f;
+    uv = min(uv, visibleChromaMax / float2(uWidth, uHeight));
+    uv = min(uv, visibleChromaMax / float2(vWidth, vHeight));
 
     pixel.x = Y[DTid.xy];
     pixel.y = U.SampleLevel(S, uv, 0);
