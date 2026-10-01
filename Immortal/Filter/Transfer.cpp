@@ -9,6 +9,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+#include <glm/gtc/packing.hpp>
+
+#ifdef _WIN32
+#include "Vision/Video/FFHardwareContext.h"
+#include "Graphics/D3D/Interface.h"
+#include <d3d12.h>
+#endif
 
 namespace Immortal
 {
@@ -137,6 +148,11 @@ TransferNode::TransferNode(const TransferNode &other)
 
 void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncComputeThread)
 {
+    if (!picture || !asyncComputeThread)
+    {
+        output.clear();
+        return;
+    }
     auto &format = picture.GetFormat();
 
 #ifdef _WIN32
@@ -239,10 +255,29 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
         format == Format::B8G8R8_UNORM ||
         format == Format::ARGB;
     Format formats[SamplingFactor::kMaxSublayer] = {};
-    if (format == Format::R32G32B32A32_SFLOAT)
+    const Format floatOutputFormat = ResolveOutputTextureFormat(Format::R32G32B32A32_SFLOAT);
+    if (format == Format::R32G32B32A32_SFLOAT && floatOutputFormat == format)
     {
-        if (output.empty())
+        const size_t rowBytes = size_t{ picture.GetWidth() } * 4u * sizeof(float);
+        const size_t alignedStride = (size_t{ picture.GetStride() } + TextureAlignment - 1) /
+            TextureAlignment * TextureAlignment;
+        if (picture.GetMemoryType() != Vision::PictureMemoryType::System ||
+            !picture.GetData() || !picture.GetWidth() || !picture.GetHeight() ||
+            picture.GetStride() < rowBytes ||
+            alignedStride > std::numeric_limits<uint32_t>::max() / picture.GetHeight())
         {
+            output.clear();
+            return;
+        }
+        if (output.size() != 1 || !output[0] ||
+            output[0]->GetWidth() != picture.GetWidth() ||
+            output[0]->GetHeight() != picture.GetHeight())
+        {
+            for (auto &texture : output)
+            {
+                Graphics::ReleaseResource(texture);
+            }
+            output.clear();
             output.resize(1);
         }
         output[0] = Graphics::CreateTexture(
@@ -251,7 +286,26 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
             picture.GetHeight(),
             picture.GetStride(0),
             picture.GetData(),
-            asyncComputeThread);
+            asyncComputeThread,
+            outputMipmaps ? 0 : 1);
+        return;
+    }
+
+    if (IsPackedRgb(format) || format == Format::R32G32B32A32_SFLOAT)
+    {
+        if (output.size() != 1 || !output[0] ||
+            output[0]->GetWidth() != picture.GetWidth() ||
+            output[0]->GetHeight() != picture.GetHeight() ||
+            output[0]->GetFormat() != floatOutputFormat)
+        {
+            for (auto &texture : output)
+            {
+                Graphics::ReleaseResource(texture);
+            }
+            output.clear();
+            output.resize(1);
+        }
+        output[0] = UploadPackedRgbAsFloat(picture, asyncComputeThread, outputMipmaps, floatOutputFormat);
         return;
     }
 	if (format.IsType(Format::YUV) || isRgb)
@@ -452,6 +506,155 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
             Graphics::ReleaseCachedBuffer(BufferType::TransferSource, uploadBuffer);
         }
     });
+}
+
+static bool IsPackedRgb(Format format)
+{
+    return format == Format::R8G8B8_UNORM ||
+        format == Format::R8G8B8_SRGB ||
+        format == Format::B8G8R8_UNORM ||
+        format == Format::B8G8R8_SRGB ||
+        format == Format::R8G8B8A8_UNORM ||
+        format == Format::B8G8R8A8_UNORM ||
+        format == Format::R8G8B8A8_SRGB ||
+        format == Format::B8G8R8A8_SRGB ||
+        format == Format::ARGB ||
+        format == Format::RGBA16 ||
+        format == Format::R16G16B16A16_UNORM ||
+        format == Format::R16G16B16A16_SFLOAT;
+}
+
+static Ref<Texture> UploadPackedRgbAsFloat(
+    const Picture &picture,
+    AsyncComputeThread *asyncComputeThread,
+    bool outputMipmaps,
+    Format outputFormat)
+{
+    if (!picture || picture.GetMemoryType() != Vision::PictureMemoryType::System ||
+        !picture.GetData() || !picture.GetWidth() || !picture.GetHeight())
+    {
+        return {};
+    }
+
+    const Format format = picture.GetFormat();
+    const bool sixteenBit = format == Format::RGBA16 ||
+        format == Format::R16G16B16A16_UNORM;
+    const bool sourceFloat = format == Format::R16G16B16A16_SFLOAT;
+    const bool sourceFloat32 = format == Format::R32G32B32A32_SFLOAT;
+    const bool outputHalf = outputFormat == Format::R16G16B16A16_SFLOAT;
+    const bool threeChannel = format == Format::R8G8B8_UNORM || format == Format::R8G8B8_SRGB ||
+        format == Format::B8G8R8_UNORM || format == Format::B8G8R8_SRGB;
+    const uint32_t sourceChannels = threeChannel ? 3u : 4u;
+    const uint32_t sourceBytes = sourceChannels * (sourceFloat32 ? sizeof(float) : (sourceFloat || sixteenBit)
+        ? sizeof(uint16_t)
+        : sizeof(uint8_t));
+    const size_t pixelBytes = 4u * (outputHalf ? sizeof(uint16_t) : sizeof(float));
+    const size_t floatRowBytes = size_t{ picture.GetWidth() } * pixelBytes;
+    const size_t minimumStride = size_t{ picture.GetWidth() } * sourceBytes;
+    // Graphics::CreateTexture currently uses a 32-bit aligned upload size.
+    // Check before narrowing, including row alignment and the full image.
+    const size_t alignedRowBytes = (floatRowBytes + TextureAlignment - 1) /
+        TextureAlignment * TextureAlignment;
+    if (!picture.GetStride() || picture.GetStride() < minimumStride ||
+        alignedRowBytes > std::numeric_limits<uint32_t>::max() / picture.GetHeight())
+    {
+        return {};
+    }
+    const uint32_t uploadPitch = static_cast<uint32_t>(alignedRowBytes);
+    const size_t uploadSize = alignedRowBytes * picture.GetHeight();
+    const Ref<Buffer> uploadBuffer = Graphics::GetCachedBuffer(BufferType::TransferSource, uploadSize);
+    if (!uploadBuffer)
+    {
+        return {};
+    }
+    uint8_t *mapped = nullptr;
+    uploadBuffer->Map(reinterpret_cast<void **>(&mapped), uploadSize, 0);
+    if (!mapped)
+    {
+        Graphics::ReleaseCachedBuffer(BufferType::TransferSource, uploadBuffer);
+        return {};
+    }
+
+    // Expand directly into the upload buffer. A separate float image would
+    // duplicate hundreds of MiB for a camera still, just to copy it again.
+    for (uint32_t y = 0; y < picture.GetHeight(); ++y)
+    {
+        const uint8_t *row = picture.GetData() + size_t{ y } * picture.GetStride();
+        for (uint32_t x = 0; x < picture.GetWidth(); ++x)
+        {
+            const uint8_t *source = row + size_t{ x } * sourceBytes;
+            float destination[4];
+            if (sourceFloat32)
+            {
+                std::memcpy(destination, source, sizeof(destination));
+            }
+            else if (sourceFloat)
+            {
+                uint16_t values[4]{};
+                std::memcpy(values, source, sizeof(values));
+                destination[0] = HalfToFloat(values[0]);
+                destination[1] = HalfToFloat(values[1]);
+                destination[2] = HalfToFloat(values[2]);
+                destination[3] = HalfToFloat(values[3]);
+            }
+            else if (sixteenBit)
+            {
+                uint16_t values[4]{};
+                std::memcpy(values, source, sizeof(values));
+                destination[0] = values[0] / 65535.0f;
+                destination[1] = values[1] / 65535.0f;
+                destination[2] = values[2] / 65535.0f;
+                destination[3] = values[3] / 65535.0f;
+            }
+            else
+            {
+                const bool argb = format == Format::ARGB;
+                const bool bgr = format == Format::B8G8R8_UNORM || format == Format::B8G8R8_SRGB ||
+                    format == Format::B8G8R8A8_UNORM || format == Format::B8G8R8A8_SRGB;
+                const uint8_t *values = source;
+                destination[0] = values[argb ? 1 : (bgr ? 2 : 0)] / 255.0f;
+                destination[1] = values[argb ? 2 : 1] / 255.0f;
+                destination[2] = values[argb ? 3 : (bgr ? 0 : 2)] / 255.0f;
+                destination[3] = threeChannel ? 1.0f : values[argb ? 0 : 3] / 255.0f;
+            }
+            uint8_t *target = mapped + size_t{ y } * uploadPitch + size_t{ x } * pixelBytes;
+            if (outputHalf)
+            {
+                const uint16_t packed[4]{
+                    glm::packHalf1x16(destination[0]), glm::packHalf1x16(destination[1]),
+                    glm::packHalf1x16(destination[2]), glm::packHalf1x16(destination[3]) };
+                std::memcpy(target, packed, sizeof(packed));
+            }
+            else
+                std::memcpy(target, destination, sizeof(destination));
+        }
+    }
+
+    uploadBuffer->Unmap();
+    const Ref<Texture> texture = Graphics::GetDevice()->CreateTexture(
+        outputFormat,
+        picture.GetWidth(),
+        picture.GetHeight(),
+        outputMipmaps ? Texture::CalculateMipmapLevels(picture.GetWidth(), picture.GetHeight()) : 1,
+        1,
+        TextureType::Storage);
+    if (!texture)
+    {
+        Graphics::ReleaseCachedBuffer(BufferType::TransferSource, uploadBuffer);
+        return {};
+    }
+    asyncComputeThread->Execute<RecordingTask>([texture, uploadBuffer, uploadPitch](CommandBuffer *commandBuffer) {
+        if (commandBuffer)
+        {
+            commandBuffer->CopyBufferToImage(texture, 0, uploadBuffer, uploadPitch);
+            if (texture->GetMipLevels() > 1)
+                commandBuffer->GenerateMipMaps(texture, Filter::Linear);
+        }
+    });
+    asyncComputeThread->Execute<ExecutionCompletedTask>([texture, uploadBuffer] {
+        Graphics::ReleaseCachedBuffer(BufferType::TransferSource, uploadBuffer);
+    });
+    return texture;
 }
 
 }
