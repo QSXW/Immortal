@@ -126,6 +126,10 @@ struct VideoPlayerComponent : public IObject, public Component
 
     CodecError GetStreamInfo(MediaType type, CodecInfo &streamInfo);
 
+    ColorSpace GetVideoColorSpace() const;
+
+    ColorTransferCharacteristic GetVideoColorTransferCharacteristic() const;
+
     void SetFilterGraph(const std::shared_ptr<FilterGraphComponent> &graph, Format format);
 
     void SetCallbacks(const VideoDecodeCallbacks &callbacks);

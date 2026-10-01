@@ -189,6 +189,21 @@ public:
 
     AudioFormatSpec GetAudioFormat() const;
 
+    ColorSpace GetColorSpace() const
+    {
+		return colorSpace;
+    }
+
+    ColorSpace GetColorPrimaries() const
+    {
+		return colorPrimaries;
+    }
+
+    ColorTransferCharacteristic GetColorTransferCharacteristic() const
+    {
+		return transferCharacteristic;
+    }
+
     const String &LastError() const
     {
         return lastError;
@@ -251,6 +266,8 @@ protected:
     uint8_t **rescaledSamples = {};
 
     ColorSpace colorSpace = ColorSpace::BT709;
+
+    ColorSpace colorPrimaries = ColorSpace::Unspecified;
 
     ColorTransferCharacteristic transferCharacteristic = ColorTransferCharacteristic::Unspecified;
 

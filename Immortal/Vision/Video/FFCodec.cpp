@@ -31,6 +31,7 @@ extern "C" {
 #include <libavutil/pixdesc.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/mastering_display_metadata.h>
 #include <libswresample/swresample.h>
 #include <libavutil/audio_fifo.h>
 #include <libavutil/dovi_meta.h>
@@ -89,18 +90,121 @@ static inline ColorSpace ColorSpaceConverter(AVColorSpace v)
 {
     switch (v)
     {
+    case AVCOL_SPC_FCC:
     case AVCOL_SPC_BT470BG:
+	case AVCOL_SPC_SMPTE170M:
 		return ColorSpace::BT601;
 
     case AVCOL_SPC_BT2020_NCL:
     case AVCOL_SPC_BT2020_CL:
 		return ColorSpace::BT2020;
 
-	case AVCOL_SPC_UNSPECIFIED:
-    case AVCOL_SPC_BT709:
-    default:
+	case AVCOL_SPC_BT709:
         return ColorSpace::BT709;
+
+	default:
+		return ColorSpace::Unspecified;
     }
+}
+
+static inline ColorSpace ResolveColorSpace(AVColorSpace value)
+{
+	const ColorSpace colorSpace = ColorSpaceConverter(value);
+	return colorSpace == ColorSpace::Unspecified ? ColorSpace::BT709 : colorSpace;
+}
+
+static inline ColorSpace ColorPrimariesConverter(AVColorPrimaries value)
+{
+	switch (value)
+	{
+	case AVCOL_PRI_BT709:
+		return ColorSpace::BT709;
+
+	case AVCOL_PRI_BT470BG:
+	case AVCOL_PRI_SMPTE170M:
+		return ColorSpace::BT601;
+
+	case AVCOL_PRI_BT2020:
+		return ColorSpace::BT2020;
+
+	default:
+		return ColorSpace::Unspecified;
+	}
+}
+
+static inline ColorTransferCharacteristic ColorTransferCharacteristicConverter(
+	AVColorTransferCharacteristic value)
+{
+	if (value > AVCOL_TRC_RESERVED0 &&
+		value <= AVCOL_TRC_ARIB_STD_B67 &&
+		value != AVCOL_TRC_UNSPECIFIED &&
+		value != AVCOL_TRC_RESERVED)
+	{
+		return static_cast<ColorTransferCharacteristic>(value);
+	}
+
+	return ColorTransferCharacteristic::Unspecified;
+}
+
+static inline bool IsHdrTransfer(ColorTransferCharacteristic value)
+{
+	return value == ColorTransferCharacteristic::SMPTE2084 ||
+		value == ColorTransferCharacteristic::ARIB_STD_B67;
+}
+
+static inline float RationalToFloat(const AVRational &value)
+{
+	return value.den != 0 ? (float)value.num / (float)value.den : 0.0f;
+}
+
+static void CopyHDRFrameSideData(const AVFrame *frame, Picture &picture)
+{
+	if (!frame || !picture)
+	{
+		return;
+	}
+
+	const AVFrameSideData *contentLightSideData = av_frame_get_side_data(
+		frame,
+		AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+	if (contentLightSideData && contentLightSideData->data &&
+		contentLightSideData->size >= sizeof(AVContentLightMetadata))
+	{
+		const auto *metadata = reinterpret_cast<const AVContentLightMetadata *>(contentLightSideData->data);
+		if (auto *property = picture.AllocateProperty<ContentLightLevelProperty>())
+		{
+			property->maxContentLightLevel = metadata->MaxCLL;
+			property->maxFrameAverageLightLevel = metadata->MaxFALL;
+		}
+	}
+
+	const AVFrameSideData *masteringSideData = av_frame_get_side_data(
+		frame,
+		AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+	if (masteringSideData && masteringSideData->data &&
+		masteringSideData->size >= sizeof(AVMasteringDisplayMetadata))
+	{
+		const auto *metadata = reinterpret_cast<const AVMasteringDisplayMetadata *>(masteringSideData->data);
+		if (auto *property = picture.AllocateProperty<MasteringDisplayMetadataProperty>())
+		{
+			property->hasPrimaries = metadata->has_primaries != 0;
+			property->hasLuminance = metadata->has_luminance != 0;
+			for (int primary = 0; primary < 3; primary++)
+			{
+				for (int coordinate = 0; coordinate < 2; coordinate++)
+				{
+					property->displayPrimaries[primary][coordinate] =
+						RationalToFloat(metadata->display_primaries[primary][coordinate]);
+				}
+			}
+			for (int coordinate = 0; coordinate < 2; coordinate++)
+			{
+				property->whitePoint[coordinate] = RationalToFloat(metadata->white_point[coordinate]);
+			}
+			property->minLuminance = RationalToFloat(metadata->min_luminance);
+			property->maxLuminance = RationalToFloat(metadata->max_luminance);
+		}
+	}
 }
 
 static inline AVColorSpace EncoderColorSpace(ColorSpace value)
@@ -2533,6 +2637,22 @@ CodecError FFCodec::GetPicture(Picture &picture)
 			}
 		}
 
+		if (picture)
+		{
+			const ColorSpace frameColorSpace = ColorSpaceConverter(frame->colorspace);
+			picture.SetColorSpace(
+				frameColorSpace == ColorSpace::Unspecified ? colorSpace : frameColorSpace);
+
+			const ColorTransferCharacteristic frameTransfer =
+				ColorTransferCharacteristicConverter(frame->color_trc);
+			picture.SetColorTransferCharacteristic(
+				frameTransfer == ColorTransferCharacteristic::Unspecified
+					? transferCharacteristic
+					: frameTransfer);
+			CopyHDRFrameSideData(frame, picture);
+
+		}
+
 		picture.SetSampleAspectRatio(ResolveSampleAspectRatio(frame, handle, sampleAspectRatio));
         picture.SetTimestamp(NAN);
 		if (frame->pts != AV_NOPTS_VALUE)
@@ -3525,6 +3645,21 @@ void FFCodec::UpdateDecoderOutput()
     type = FFHardwareContext::UsesDirectDeviceMemory(&hardware)
         ? PictureMemoryType::Device : PictureMemoryType::System;
     format = Format::None;
+	transferCharacteristic = ColorTransferCharacteristicConverter(handle->color_trc);
+	colorPrimaries = ColorPrimariesConverter(handle->color_primaries);
+	const ColorSpace matrixColorSpace = ColorSpaceConverter(handle->colorspace);
+	if (matrixColorSpace != ColorSpace::Unspecified)
+	{
+		colorSpace = matrixColorSpace;
+	}
+	else if (colorPrimaries != ColorSpace::Unspecified)
+	{
+		colorSpace = colorPrimaries;
+	}
+	else
+	{
+		colorSpace = IsHdrTransfer(transferCharacteristic) ? ColorSpace::BT2020 : ColorSpace::BT709;
+	}
 }
 
 CodecError FFCodec::OpenDecoder(CodecInfo &info)
@@ -3535,10 +3670,15 @@ CodecError FFCodec::OpenDecoder(CodecInfo &info)
 		startTimestamp = stream->start_time;
 	}
 	const CodecError r = InitializeDecoder(stream->codecpar->codec_id, stream);
-	if (r == CodecError::Success && handle && handle->codec_type == AVMEDIA_TYPE_VIDEO && IsValidSampleAspectRatio(info.sampleAspectRatio))
+	if (r == CodecError::Success && handle && handle->codec_type == AVMEDIA_TYPE_VIDEO)
 	{
-		sampleAspectRatio = info.sampleAspectRatio;
-		handle->sample_aspect_ratio = AVRational{ (int)sampleAspectRatio.numerator, (int)sampleAspectRatio.denominator };
+		info.colorSpace = colorPrimaries != ColorSpace::Unspecified ? colorPrimaries : colorSpace;
+		info.colorTransferCharacteristic = transferCharacteristic;
+		if (IsValidSampleAspectRatio(info.sampleAspectRatio))
+		{
+			sampleAspectRatio = info.sampleAspectRatio;
+			handle->sample_aspect_ratio = AVRational{ (int)sampleAspectRatio.numerator, (int)sampleAspectRatio.denominator };
+		}
 	}
 	if (r == CodecError::Success && handle && handle->codec_type == AVMEDIA_TYPE_AUDIO)
 	{

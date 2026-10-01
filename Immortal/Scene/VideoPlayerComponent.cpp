@@ -570,6 +570,16 @@ public:
 		return demuxer ? demuxer->GetStreamInfo(type, streamInfo) : CodecError::ExternalFailed;
 	}
 
+	ColorSpace GetVideoColorSpace() const
+	{
+		return colorPrimaries != ColorSpace::Unspecified ? colorPrimaries : colorSpace;
+	}
+
+	ColorTransferCharacteristic GetVideoColorTransferCharacteristic() const
+	{
+		return colorTransferCharacteristic;
+	}
+
     void ClearPictures(ConcurrentQueue<Picture> &pictures, Picture &picture, int &size)
     {
 		ConcurrentQueue<Picture> empty;
@@ -843,6 +853,8 @@ public:
     std::function<void()> task;
 
     ColorSpace colorSpace = ColorSpace::Unspecified;
+
+    ColorSpace colorPrimaries = ColorSpace::Unspecified;
 
     ColorTransferCharacteristic colorTransferCharacteristic = ColorTransferCharacteristic::Unspecified;
 
@@ -1635,11 +1647,13 @@ void VideoPlayerContext::GetVideoPictures(CodedFrame &&codedFrame)
 #if IMMORTAL_HAVE_VIDEO_PLAYER_STATISTIC
 			frames++;
 #endif
-			if (colorSpace != ColorSpace::Unspecified)
+			if (picture.GetColorSpace() == ColorSpace::Unspecified &&
+				colorSpace != ColorSpace::Unspecified)
 			{
 				picture.SetColorSpace(colorSpace);
 			}
-			if (colorTransferCharacteristic != ColorTransferCharacteristic::Unspecified)
+			if (picture.GetColorTransferCharacteristic() == ColorTransferCharacteristic::Unspecified &&
+				colorTransferCharacteristic != ColorTransferCharacteristic::Unspecified)
 			{
 				picture.SetColorTransferCharacteristic(colorTransferCharacteristic);
 			}
@@ -1766,6 +1780,13 @@ CodecError VideoPlayerContext::Open(const String &path, const Vision::DecodingPr
 			if (decoder->OpenDecoder(info) != CodecError::Success)
 			{
 				return CodecError::FailedToCallDecoder;
+			}
+
+			if (kDecoderSlotMediaType[i] == MediaType::Video)
+			{
+				colorSpace = decoder->GetColorSpace();
+				colorPrimaries = decoder->GetColorPrimaries();
+				colorTransferCharacteristic = decoder->GetColorTransferCharacteristic();
 			}
 
 			auto animator = decoder->GetAddress<Animator>();
@@ -2034,9 +2055,11 @@ void VideoPlayerContext::VideoDecodeThreadPlayback()
 #if IMMORTAL_HAVE_VIDEO_PLAYER_STATISTIC
 				frames++;
 #endif
-				if (colorSpace != ColorSpace::Unspecified)
+				if (pic.GetColorSpace() == ColorSpace::Unspecified &&
+					colorSpace != ColorSpace::Unspecified)
 					pic.SetColorSpace(colorSpace);
-				if (colorTransferCharacteristic != ColorTransferCharacteristic::Unspecified)
+				if (pic.GetColorTransferCharacteristic() == ColorTransferCharacteristic::Unspecified &&
+					colorTransferCharacteristic != ColorTransferCharacteristic::Unspecified)
 					pic.SetColorTransferCharacteristic(colorTransferCharacteristic);
 
 				{
@@ -3482,6 +3505,17 @@ bool VideoPlayerComponent::HasStream(MediaType type) const
 CodecError VideoPlayerComponent::GetStreamInfo(MediaType type, CodecInfo &streamInfo)
 {
 	return player->GetStreamInfo(type, streamInfo);
+}
+
+ColorSpace VideoPlayerComponent::GetVideoColorSpace() const
+{
+	return player ? player->GetVideoColorSpace() : ColorSpace::Unspecified;
+}
+
+ColorTransferCharacteristic VideoPlayerComponent::GetVideoColorTransferCharacteristic() const
+{
+	return player ? player->GetVideoColorTransferCharacteristic() :
+		ColorTransferCharacteristic::Unspecified;
 }
 
 void VideoPlayerComponent::SetFilterGraph(const std::shared_ptr<FilterGraphComponent> &graph, Format format)
