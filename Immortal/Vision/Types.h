@@ -439,6 +439,13 @@ enum class CodecId
 	H266 = VVC,
 };
 
+enum class VideoColorRange
+{
+	Automatic,
+	Limited,
+	Full,
+};
+
 struct CodecInfo
 {
 	void *handle = nullptr;
@@ -469,6 +476,10 @@ struct CodecInfo
 	int maxBitRate = 0;
 	int bufferSize = 0;
 	int hardwareDeviceIndex = -1;
+	int maxBFrames = 1;
+	VideoColorRange colorRange = VideoColorRange::Full;
+	ColorSpace colorSpace = ColorSpace::Unspecified;
+	ColorTransferCharacteristic colorTransferCharacteristic = ColorTransferCharacteristic::Unspecified;
 };
 
 }

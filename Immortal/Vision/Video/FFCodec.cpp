@@ -99,6 +99,74 @@ static inline ColorSpace ColorSpaceConverter(AVColorSpace v)
     }
 }
 
+static inline AVColorSpace EncoderColorSpace(ColorSpace value)
+{
+	switch (value)
+	{
+	case ColorSpace::BT601:
+		return AVCOL_SPC_BT470BG;
+	case ColorSpace::BT2020:
+		return AVCOL_SPC_BT2020_NCL;
+	case ColorSpace::SRGB:
+	case ColorSpace::BT709:
+	case ColorSpace::Unspecified:
+	default:
+		return AVCOL_SPC_BT709;
+	}
+}
+
+static inline AVColorPrimaries EncoderColorPrimaries(ColorSpace value)
+{
+	switch (value)
+	{
+	case ColorSpace::SRGB:
+	case ColorSpace::BT709:
+		return AVCOL_PRI_BT709;
+	case ColorSpace::BT2020:
+		return AVCOL_PRI_BT2020;
+	default:
+		return AVCOL_PRI_UNSPECIFIED;
+	}
+}
+
+static inline AVColorTransferCharacteristic EncoderColorTransfer(ColorTransferCharacteristic value)
+{
+	switch (value)
+	{
+	case ColorTransferCharacteristic::BT709:
+		return AVCOL_TRC_BT709;
+	case ColorTransferCharacteristic::BT2020_10:
+		return AVCOL_TRC_BT2020_10;
+	case ColorTransferCharacteristic::BT2020_12:
+		return AVCOL_TRC_BT2020_12;
+	case ColorTransferCharacteristic::SMPTE2084:
+		return AVCOL_TRC_SMPTE2084;
+	case ColorTransferCharacteristic::ARIB_STD_B67:
+		return AVCOL_TRC_ARIB_STD_B67;
+	default:
+		return AVCOL_TRC_UNSPECIFIED;
+	}
+}
+
+static inline AVColorRange EncoderColorRange(VideoColorRange value, AVPixelFormat pixelFormat)
+{
+	switch (value)
+	{
+	case VideoColorRange::Limited:
+		return AVCOL_RANGE_MPEG;
+	case VideoColorRange::Full:
+		return AVCOL_RANGE_JPEG;
+	case VideoColorRange::Automatic:
+	default:
+	{
+		const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(pixelFormat);
+		return descriptor && (descriptor->flags & AV_PIX_FMT_FLAG_RGB)
+			? AVCOL_RANGE_JPEG
+			: AVCOL_RANGE_MPEG;
+	}
+	}
+}
+
 #define FORMAT_MAPPING                                 \
     CASE(Format::YUV420P,      AV_PIX_FMT_YUV420P  ) \
     CASE(Format::YUVA420P,     AV_PIX_FMT_YUVA420P ) \
@@ -1653,11 +1721,13 @@ FFCodec::FFCodec(const CodecInfo &encodeInfo) :
             }
 
 			mediaType = MediaType::Video;
-			handle->colorspace   = AVCOL_SPC_BT709;
-			handle->color_range  = AVCOL_RANGE_JPEG;
-            handle->width        = encodeInfo.width;
-            handle->height       = encodeInfo.height;
+			handle->colorspace     = EncoderColorSpace(encodeInfo.colorSpace);
+			handle->color_primaries = EncoderColorPrimaries(encodeInfo.colorSpace);
+			handle->color_trc       = EncoderColorTransfer(encodeInfo.colorTransferCharacteristic);
+			handle->width        = encodeInfo.width;
+			handle->height       = encodeInfo.height;
 			handle->pix_fmt      = pixelFormat;
+			handle->color_range  = EncoderColorRange(encodeInfo.colorRange, pixelFormat);
             handle->bit_rate     = encodeInfo.bitRate;
             handle->gop_size     = encodeInfo.gopSize;
             handle->time_base    = AVRational{ (int)encodeInfo.timeBase.numerator, (int)encodeInfo.timeBase.denominator };
@@ -1670,7 +1740,7 @@ FFCodec::FFCodec(const CodecInfo &encodeInfo) :
             {
 				handle->sample_aspect_ratio = AVRational{ (int)encodeInfo.sampleAspectRatio.numerator, (int)encodeInfo.sampleAspectRatio.denominator };
             }
-	        handle->max_b_frames = 1;
+	        handle->max_b_frames = std::clamp(encodeInfo.maxBFrames, 0, 16);
 			handle->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 			handle->hwaccel_flags |= AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH;
 			handle->strict_std_compliance |= FF_COMPLIANCE_EXPERIMENTAL;
