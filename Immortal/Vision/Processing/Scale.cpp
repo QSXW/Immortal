@@ -761,26 +761,42 @@ bool ScaleTo8Bits(Picture &dst, const Picture &src)
 
 Picture RGBA8ToYUV420P(const Picture &picture)
 {
-	if (picture.GetFormat() != Format::RGBA8)
+	if (!picture || picture.GetFormat() != Format::RGBA8 ||
+		picture.GetWidth() == 0 || picture.GetHeight() == 0 ||
+		picture.GetMemoryType() != PictureMemoryType::System ||
+		(picture.GetWidth() & 1) != 0 || (picture.GetHeight() & 1) != 0)
 	{
 		return {};
 	}
-	
-	Picture dst{picture.GetWidth(), picture.GetHeight(), Format::YUV420P, true};
-	uint8_t *src = picture.GetData();
 
-	uint32_t width  = dst.GetWidth()  / 2;
-	uint32_t height = dst.GetHeight() / 2;
-
-	auto texelSize = picture.GetFormat().GetTexelSize();
-	for (size_t y = 0; y < height; y++)
+	const uint32_t width = picture.GetWidth();
+	const uint32_t height = picture.GetHeight();
+	if (!TScalePlaneLayoutIsValid<uint8_t, 3, 4>(picture.GetData(0), picture.GetStride(0), width, height))
 	{
-		for (size_t x = 0; x < width; x++)
+		return {};
+	}
+
+	Picture dst{width, height, Format::YUV420P, true};
+	if (!dst ||
+		!TScalePlaneLayoutIsValid<uint8_t>(dst.GetData(0), dst.GetStride(0), width, height) ||
+		!TScalePlaneLayoutIsValid<uint8_t>(dst.GetData(1), dst.GetStride(1), width / 2, height / 2) ||
+		!TScalePlaneLayoutIsValid<uint8_t>(dst.GetData(2), dst.GetStride(2), width / 2, height / 2))
+	{
+		return {};
+	}
+
+	const uint8_t *src = picture.GetData();
+	const size_t texelSize = picture.GetFormat().GetTexelSize();
+	const uint32_t chromaWidth = width / 2;
+	const uint32_t chromaHeight = height / 2;
+	for (uint32_t y = 0; y < chromaHeight; ++y)
+	{
+		for (uint32_t x = 0; x < chromaWidth; ++x)
 		{
-			uint8_t *rgba00 = &src[(y * 2    ) * picture.GetStride(0) + (x * 2    ) * texelSize];
-			uint8_t *rgba01 = &src[(y * 2    ) * picture.GetStride(0) + (x * 2 + 1) * texelSize];
-			uint8_t *rgba10 = &src[(y * 2 + 1) * picture.GetStride(0) + (x * 2    ) * texelSize];
-			uint8_t *rgba11 = &src[(y * 2 + 1) * picture.GetStride(0) + (x * 2 + 1) * texelSize];
+			const uint8_t *rgba00 = &src[(size_t(y) * 2    ) * picture.GetStride(0) + (size_t(x) * 2    ) * texelSize];
+			const uint8_t *rgba01 = &src[(size_t(y) * 2    ) * picture.GetStride(0) + (size_t(x) * 2 + 1) * texelSize];
+			const uint8_t *rgba10 = &src[(size_t(y) * 2 + 1) * picture.GetStride(0) + (size_t(x) * 2    ) * texelSize];
+			const uint8_t *rgba11 = &src[(size_t(y) * 2 + 1) * picture.GetStride(0) + (size_t(x) * 2 + 1) * texelSize];
 			uint8_t &Y00    = dst.GetData(0)[(y * 2    ) * dst.GetStride(0) + x * 2];
 			uint8_t &Y01    = dst.GetData(0)[(y * 2    ) * dst.GetStride(0) + x * 2 + 1];
 			uint8_t &Y10    = dst.GetData(0)[(y * 2 + 1) * dst.GetStride(0) + x * 2];
@@ -788,22 +804,21 @@ Picture RGBA8ToYUV420P(const Picture &picture)
 			uint8_t &U      = dst.GetData(1)[y * dst.GetStride(1) + x];
 			uint8_t &V      = dst.GetData(2)[y * dst.GetStride(2) + x];
 
-			int y00 = (0.299f * rgba00[0]) + (0.587f * rgba00[1]) + (0.114f * rgba00[2]);
-			int y01 = (0.299f * rgba01[0]) + (0.587f * rgba01[1]) + (0.114f * rgba01[2]);
-			int y10 = (0.299f * rgba10[0]) + (0.587f * rgba10[1]) + (0.114f * rgba10[2]);
-			int y11 = (0.299f * rgba11[0]) + (0.587f * rgba11[1]) + (0.114f * rgba11[2]);
+			const int y00 = static_cast<int>((0.299f * rgba00[0]) + (0.587f * rgba00[1]) + (0.114f * rgba00[2]));
+			const int y01 = static_cast<int>((0.299f * rgba01[0]) + (0.587f * rgba01[1]) + (0.114f * rgba01[2]));
+			const int y10 = static_cast<int>((0.299f * rgba10[0]) + (0.587f * rgba10[1]) + (0.114f * rgba10[2]));
+			const int y11 = static_cast<int>((0.299f * rgba11[0]) + (0.587f * rgba11[1]) + (0.114f * rgba11[2]));
 
-			Y00 = std::clamp(y00, 0, 255);
-			Y01 = std::clamp(y01, 0, 255);
-			Y10 = std::clamp(y10, 0, 255);
-			Y11 = std::clamp(y11, 0, 255);
+			Y00 = static_cast<uint8_t>(std::clamp(y00, 0, 255));
+			Y01 = static_cast<uint8_t>(std::clamp(y01, 0, 255));
+			Y10 = static_cast<uint8_t>(std::clamp(y10, 0, 255));
+			Y11 = static_cast<uint8_t>(std::clamp(y11, 0, 255));
 
-			auto r = (rgba00[0] + rgba01[0] + rgba10[0] + rgba11[0]) >> 2;
-			auto g = (rgba00[1] + rgba01[1] + rgba10[1] + rgba11[1]) >> 2;
-			auto b = (rgba00[2] + rgba01[2] + rgba10[2] + rgba11[2]) >> 2;
-			auto y_value = (y00 + y01 + y10 + y11) >> 2;
-			U = std::clamp(int(0.492f * (b - y_value) + 128), 0, 255);
-			V = std::clamp(int(0.877f * (r - y_value) + 128), 0, 255);
+			const int r = (rgba00[0] + rgba01[0] + rgba10[0] + rgba11[0]) >> 2;
+			const int b = (rgba00[2] + rgba01[2] + rgba10[2] + rgba11[2]) >> 2;
+			const int yValue = (y00 + y01 + y10 + y11) >> 2;
+			U = static_cast<uint8_t>(std::clamp(static_cast<int>(0.492f * (b - yValue) + 128), 0, 255));
+			V = static_cast<uint8_t>(std::clamp(static_cast<int>(0.877f * (r - yValue) + 128), 0, 255));
 		}
 	}
 
