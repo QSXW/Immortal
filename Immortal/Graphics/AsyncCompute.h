@@ -247,10 +247,32 @@ public:
 		thread->Begin();
     }
 
+    // UI-driven preview work must never wait behind an unrelated background
+    // upload that owns this compute queue.  The caller can skip one preview
+    // frame and retry on the next UI update instead of blocking the message
+    // pump until that upload has finished recording.
+    AsyncRecordingScope(AsyncComputeThread *thread, std::try_to_lock_t) :
+        thread{ thread },
+        enqueueGuard{ thread->enqueueMutex, std::try_to_lock }
+    {
+        if (enqueueGuard.owns_lock())
+        {
+            thread->Begin();
+        }
+    }
+
     ~AsyncRecordingScope()
     {
-		thread->End();
-		thread->Submit();
+        if (enqueueGuard.owns_lock())
+        {
+		    thread->End();
+		    thread->Submit();
+        }
+    }
+
+    bool OwnsLock() const
+    {
+        return enqueueGuard.owns_lock();
     }
 
 protected:
