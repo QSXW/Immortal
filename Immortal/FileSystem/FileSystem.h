@@ -1,6 +1,9 @@
 #pragma once
 
 #include <filesystem>
+#include <algorithm>
+#include <cctype>
+#include <string_view>
 
 #include "Core.h"
 #include "Stream.h"
@@ -72,6 +75,13 @@ enum class FileType
     WEBP,
     JXL,
     TIFF,
+    // Container/archive files.  Kept distinct from RegularFile so the
+    // content browser can render a dedicated archive glyph while retaining
+    // regular-file selection semantics.
+    // Keep the archive marker from sharing Directory's low bit.  FileType is
+    // also used as a bit-mask filter by directory enumerators, so an implicit
+    // value here would otherwise make archives look like directories there.
+    Archive = 38,
     Num
 };
 SL_ENABLE_BITWISE_OPERATOR(FileType)
@@ -771,6 +781,30 @@ static inline bool IsAudio(const std::string &path)
 
 static FileType GetFileType(const std::string &path)
 {
+    // Archive formats are intentionally recognized independently of the
+    // extension enum below.  libarchive performs the authoritative signature
+    // check when the item is opened; this inexpensive classification lets the
+    // browser show the archive affordance before opening it.
+    std::string lowerPath = path;
+    std::transform(lowerPath.begin(), lowerPath.end(), lowerPath.begin(), [](unsigned char c) {
+        return (char)std::tolower(c);
+    });
+    static constexpr std::string_view archiveExtensions[] = {
+        ".zip", ".7z", ".tar", ".gz", ".tgz", ".xz", ".zst", ".zstd",
+        ".br", ".lz4", ".bz2", ".bz", ".z", ".iso", ".udf", ".cbz",
+        ".cb7", ".cbt", ".cbr", ".cba", ".rar", ".wim", ".vhd", ".vhdx",
+        ".nsis", ".cab", ".chm", ".lzh", ".arj", ".cpio", ".vmdk", ".vdi",
+        ".qcow", ".qcow2", ".001"
+    };
+    for (const std::string_view extension : archiveExtensions)
+    {
+        if (lowerPath.size() >= extension.size() &&
+            lowerPath.compare(lowerPath.size() - extension.size(), extension.size(), extension) == 0)
+        {
+            return FileType::Archive;
+        }
+    }
+
     auto id = DumpFileId(path);
 
     if (IsRawImage(id))
@@ -1189,7 +1223,7 @@ struct DirectoryEntry
 
     bool IsRegularFile() const
     {
-        return type == FileType::RegularFile;
+        return type == FileType::RegularFile || type == FileType::Archive;
     }
 
     bool IsEmpty() const
