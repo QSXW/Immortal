@@ -50,7 +50,6 @@ Application::Application(
     Async::Init(1);
 
 	window = Window::CreateInstance(title, width, height, graphicsBackendAPI == BackendAPI::OpenGL ? WindowType::GLFW : WindowType::None, borderlessWindow);
-    window->SetIcon("Assets/Icon/Terminal.png");
     window->SetEventCallback(std::bind(&Application::OnEvent, this, std::placeholders::_1));
 
     instance = Instance::CreateInstance(graphicsBackendAPI, window->GetType(), name.c_str());
