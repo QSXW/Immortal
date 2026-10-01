@@ -130,6 +130,8 @@ public:
 
     void Init(uint32_t srcW, uint32_t srcH, Format srcFormat, uint32_t dstW, uint32_t dstH, Format dstFormat, Filter filter);
 
+    void ConfigureColorConversion(ColorSpace colorSpace, bool sourceFullRange, bool destinationFullRange);
+
     CodecError Scale(const uint8_t *const srcSlice[], const int srcStride[], int srcSliceY, int srcSliceH, uint8_t *const dst[], const int dstStride[]);
 
     CodecError Scale(Picture &dst, const Picture &src);

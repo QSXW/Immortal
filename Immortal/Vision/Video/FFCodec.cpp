@@ -1915,19 +1915,61 @@ void Scaler::Init(uint32_t srcW, uint32_t srcH, Format srcFormat, uint32_t dstW,
 	Init(srcW, srcH, (int)CAST(srcFormat), dstW, dstH, (int)CAST(dstFormat), filter == Filter::Bilinear ? SWS_BILINEAR : SWS_POINT);
 }
 
-CodecError Scaler::Scale(const uint8_t *const srcSlice[], const int srcStride[], int srcSliceY, int srcSliceH, uint8_t *const dst[], const int dstStride[])
+void Scaler::ConfigureColorConversion(ColorSpace colorSpace, bool sourceFullRange, bool destinationFullRange)
 {
 	if (!handle)
 	{
-		LOG_ERROR("Scaler is not initialized!");
+		return;
+	}
+
+	int coefficientTable = SWS_CS_ITU709;
+	if (colorSpace == ColorSpace::BT601)
+	{
+		coefficientTable = SWS_CS_ITU601;
+	}
+	else if (colorSpace == ColorSpace::BT2020)
+	{
+		coefficientTable = SWS_CS_BT2020;
+	}
+
+	const int *coefficients = sws_getCoefficients(coefficientTable);
+	if (coefficients)
+	{
+		sws_setColorspaceDetails(
+			handle,
+			coefficients,
+			sourceFullRange ? 1 : 0,
+			coefficients,
+			destinationFullRange ? 1 : 0,
+			0,
+			1 << 16,
+			1 << 16);
+	}
+}
+
+CodecError Scaler::Scale(const uint8_t *const srcSlice[], const int srcStride[], int srcSliceY, int srcSliceH, uint8_t *const dst[], const int dstStride[])
+{
+	if (!handle || !srcSlice || !srcStride || !dst || !dstStride || srcSliceY < 0 || srcSliceH <= 0)
+	{
+		if (!handle)
+		{
+			LOG_ERROR("Scaler is not initialized!");
+		}
 		return CodecError::InvalidArguments;
 	}
 
-	char err[64];
-	int ret = sws_scale(handle, srcSlice, srcStride, srcSliceY, srcSliceH, dst, dstStride);
-	if (ret < 0)
+	const int ret = sws_scale(handle, srcSlice, srcStride, srcSliceY, srcSliceH, dst, dstStride);
+	if (ret <= 0)
 	{
-		LOG_ERROR("Failed to scale picture - {}", AVERR_STR(ret));
+		if (ret < 0)
+		{
+			char err[64] = {};
+			LOG_ERROR("Failed to scale picture - {}", AVERR_STR(ret));
+		}
+		else
+		{
+			LOG_ERROR("Failed to scale picture: no output rows were produced");
+		}
 		return CodecError::ExternalFailed;
 	}
 
