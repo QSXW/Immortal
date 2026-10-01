@@ -14,10 +14,17 @@
 
 #pragma once
 
-#include <vector>			// Vector for storing notifications list
-#include <string>
+#include <algorithm>
+#include <array>
+#include <cfloat>
 #include <chrono>			// For the notifications timed dissmiss
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <functional>		// For storing the code, which executest on the button click in the notification
+#include <string>
+#include <vector>			// Vector for storing notifications list
 
 #ifdef _WIN32
 extern "C" __declspec(dllimport) int __stdcall MessageBeep(unsigned int uType);
@@ -41,12 +48,12 @@ extern "C" __declspec(dllimport) int __stdcall MessageBeep(unsigned int uType);
 */
 
 #define NOTIFY_MAX_MSG_LENGTH				4096		// Max message content length
-#define NOTIFY_PADDING_X					20.f		// Bottom-left X padding
-#define NOTIFY_PADDING_Y					20.f		// Bottom-left Y padding
-#define NOTIFY_PADDING_MESSAGE_Y			10.f		// Padding Y between each message
-#define NOTIFY_FADE_IN_OUT_TIME				150			// Fade in and out duration
+#define NOTIFY_PADDING_X					16.f		// Work-area X padding
+#define NOTIFY_PADDING_Y					16.f		// Work-area Y padding
+#define NOTIFY_PADDING_MESSAGE_Y			8.f			// Padding Y between each message
+#define NOTIFY_FADE_IN_OUT_TIME				180			// Fade in and out duration
 #define NOTIFY_DEFAULT_DISMISS				3000		// Auto dismiss after X ms (default, applied only of no data provided in constructors)
-#define NOTIFY_OPACITY						0.8f		// 0-1 Toast opacity
+#define NOTIFY_OPACITY						0.98f		// 0-1 Toast opacity
 #define NOTIFY_USE_SEPARATOR 				false 		// If true, a separator will be rendered between the title and the content
 #define NOTIFY_USE_DISMISS_BUTTON			true		// If true, a dismiss button will be rendered in the top right corner of the toast
 #define NOTIFY_RENDER_LIMIT					5			// Max number of toasts rendered at the same time. Set to 0 for unlimited
@@ -65,7 +72,14 @@ extern "C" __declspec(dllimport) int __stdcall MessageBeep(unsigned int uType);
 
 
 
-static const ImGuiWindowFlags NOTIFY_DEFAULT_TOAST_FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing;
+static const ImGuiWindowFlags NOTIFY_DEFAULT_TOAST_FLAGS = ImGuiWindowFlags_AlwaysAutoResize |
+    ImGuiWindowFlags_NoDecoration |
+    ImGuiWindowFlags_NoNav |
+    ImGuiWindowFlags_NoBringToFrontOnFocus |
+    ImGuiWindowFlags_NoFocusOnAppearing |
+    ImGuiWindowFlags_NoSavedSettings |
+    ImGuiWindowFlags_NoDocking |
+    ImGuiWindowFlags_NoMove;
 
 #define NOTIFY_NULL_OR_EMPTY(str)		(!str || !strlen(str))
 #define NOTIFY_FORMAT(fn, format, ...)	if (format) {va_list args; va_start(args, format); fn(format, args, ##__VA_ARGS__); va_end(args);}
@@ -114,7 +128,9 @@ private:
     char										content[NOTIFY_MAX_MSG_LENGTH];
 
     int											dismissTime = NOTIFY_DEFAULT_DISMISS;
-    std::chrono::system_clock::time_point		creationTime = std::chrono::system_clock::now();
+    std::chrono::steady_clock::time_point		creationTime = std::chrono::steady_clock::now();
+    bool                                        paused = false;
+    std::chrono::steady_clock::time_point      pauseStartTime{};
 
     std::function<void()>						onButtonPress = nullptr; // A lambda variable, which will be executed when button in notification is pressed
     char 										buttonLabel[NOTIFY_MAX_MSG_LENGTH];
@@ -182,6 +198,26 @@ public:
         this->flags = flags;
     }
 
+    inline void setPaused(bool paused)
+    {
+        if (this->paused == paused)
+        {
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (paused)
+        {
+            this->pauseStartTime = now;
+        }
+        else
+        {
+            // Resume from the same lifetime position at which hovering began.
+            this->creationTime += now - this->pauseStartTime;
+        }
+        this->paused = paused;
+    }
+
     /**
      * @brief Set the function to run on the button click in the notification.
      * 
@@ -211,7 +247,7 @@ public:
      * 
      * @return const char* The title of the toast notification.
      */
-    inline const char* getTitle()
+    inline const char* getTitle() const
     {
         return this->title;
     };
@@ -221,7 +257,7 @@ public:
      * 
      * @return const char* The default title of the toast notification.
      */
-    inline const char* getDefaultTitle()
+    inline const char* getDefaultTitle() const
     {
         if (!strlen(this->title))
         {
@@ -260,22 +296,22 @@ public:
      * 
      * @return ImVec4 The color of the toast notification.
      */
-    inline ImVec4 getColor()
+    inline ImVec4 getColor() const
     {
         switch (this->type)
         {
         case ImGuiToastType::None:
-            return {255, 255, 255, 255}; // White
+            return {0.74f, 0.76f, 0.80f, 1.0f};
         case ImGuiToastType::Success:
-            return {0, 255, 0, 255}; // Green
+            return {0.30f, 0.76f, 0.50f, 1.0f};
         case ImGuiToastType::Warning:
-            return {255, 255, 0, 255}; // Yellow
+            return {0.94f, 0.67f, 0.20f, 1.0f};
         case ImGuiToastType::Error:
-            return {255, 0, 0, 255}; // Error
+            return {0.93f, 0.36f, 0.38f, 1.0f};
         case ImGuiToastType::Info:
-			return {0, 255, 0, 255};        // Green
+            return {0.31f, 0.62f, 0.94f, 1.0f};
         default:
-            return {255, 255, 255, 255}; // White
+            return {0.74f, 0.76f, 0.80f, 1.0f};
         }
     }
 
@@ -284,7 +320,7 @@ public:
      * 
      * @return const char* The icon of the toast notification.
      */
-    inline const char* getIcon() 
+    inline const char* getIcon() const
     {
         switch (this->type)
         {
@@ -308,7 +344,12 @@ public:
      * 
      * @return char* The content of the toast notification.
      */
-    inline char* getContent() 
+    inline char* getContent()
+    {
+        return this->content;
+    };
+
+    inline const char* getContent() const
     {
         return this->content;
     };
@@ -319,9 +360,10 @@ public:
      * @return int64_t The elapsed time in milliseconds.
      * @throws An exception with the message "Unsupported platform" if the platform is not supported.
      */
-    inline std::chrono::nanoseconds getElapsedTime() 
+    inline std::chrono::nanoseconds getElapsedTime() const
     {
-        return std::chrono::system_clock::now() - this->creationTime;
+        const auto now = this->paused ? this->pauseStartTime : std::chrono::steady_clock::now();
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(now - this->creationTime);
     }
 
     /**
@@ -333,7 +375,7 @@ public:
      *         - ImGuiToastPhase::FadeOut: The notification is fading out.
      *         - ImGuiToastPhase::Expired: The notification has expired and should be removed.
      */
-    inline ImGuiToastPhase getPhase()
+    inline ImGuiToastPhase getPhase() const
     {
         const int64_t elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(getElapsedTime()).count();
 
@@ -358,27 +400,42 @@ public:
      * Returns the percentage of fade for the notification.
      * @return The percentage of fade for the notification.
      */
-    inline float getFadePercent()
+    inline float getFadePercent() const
     {
         const ImGuiToastPhase phase = getPhase();
         const int64_t elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(getElapsedTime()).count();
 
+        float visibility = 1.0f;
+
         if (phase == ImGuiToastPhase::FadeIn)
         {
-            return ((float)elapsed / (float)NOTIFY_FADE_IN_OUT_TIME) * NOTIFY_OPACITY;
+            visibility = (float)elapsed / (float)NOTIFY_FADE_IN_OUT_TIME;
         } else 
         if (phase == ImGuiToastPhase::FadeOut)
         {
-            return (1.f - (((float)elapsed - (float)NOTIFY_FADE_IN_OUT_TIME - (float)this->dismissTime) / (float)NOTIFY_FADE_IN_OUT_TIME)) * NOTIFY_OPACITY;
+            visibility = 1.0f - (((float)elapsed - (float)NOTIFY_FADE_IN_OUT_TIME - (float)this->dismissTime) / (float)NOTIFY_FADE_IN_OUT_TIME);
+        } else
+        if (phase == ImGuiToastPhase::Expired)
+        {
+            visibility = 0.0f;
         }
 
-        return 1.f * NOTIFY_OPACITY;
+        visibility = ImClamp(visibility, 0.0f, 1.0f);
+        visibility = visibility * visibility * (3.0f - 2.0f * visibility);
+        return visibility * NOTIFY_OPACITY;
+    }
+
+    inline float getLifePercent() const
+    {
+        const int64_t elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(getElapsedTime()).count();
+        const int64_t duration = ImMax(1, NOTIFY_FADE_IN_OUT_TIME * 2 + this->dismissTime);
+        return 1.0f - ImClamp((float)elapsed / (float)duration, 0.0f, 1.0f);
     }
 
     /**
      * @return ImGui window flags for the notification.
     */
-    inline ImGuiWindowFlags getWindowFlags()
+    inline ImGuiWindowFlags getWindowFlags() const
     {
         return this->flags;
     }
@@ -386,7 +443,7 @@ public:
     /**
      * @return The function, which is executed on the button click in the notification.
     */
-    inline std::function<void()> getOnButtonPress()
+    inline std::function<void()> getOnButtonPress() const
     {
         return this->onButtonPress;
     }
@@ -394,7 +451,7 @@ public:
     /**
      * @return The label on the button in notification.
     */
-    inline const char* getButtonLabel()
+    inline const char* getButtonLabel() const
     {
         return this->buttonLabel;
     }
@@ -415,10 +472,11 @@ public:
         this->type = type;
         this->dismissTime = dismissTime;
 
-        this->creationTime = std::chrono::system_clock::now();
+        this->creationTime = std::chrono::steady_clock::now();
 
         memset(this->title, 0, sizeof(this->title));
         memset(this->content, 0, sizeof(this->content));
+        memset(this->buttonLabel, 0, sizeof(this->buttonLabel));
     }
 
     /**
@@ -469,10 +527,38 @@ namespace ImGui
 {
     inline std::vector<ImGuiToast> notifications;
     inline ImFont* notificationIconFont = nullptr;
+    inline std::array<std::string, static_cast<size_t>(ImGuiToastType::COUNT)> notificationTypeTitles;
 
     inline void SetNotificationIconFont(ImFont* font)
     {
         notificationIconFont = font;
+    }
+
+    inline void SetNotificationTypeTitle(ImGuiToastType type, const char* title)
+    {
+        const size_t index = static_cast<size_t>(type);
+        if (index >= notificationTypeTitles.size())
+        {
+            return;
+        }
+
+        notificationTypeTitles[index] = title ? title : "";
+    }
+
+    inline const char* GetNotificationTitle(const ImGuiToast& toast)
+    {
+        if (!NOTIFY_NULL_OR_EMPTY(toast.getTitle()))
+        {
+            return toast.getTitle();
+        }
+
+        const size_t index = static_cast<size_t>(toast.getType());
+        if (index < notificationTypeTitles.size() && !notificationTypeTitles[index].empty())
+        {
+            return notificationTypeTitles[index].c_str();
+        }
+
+        return toast.getDefaultTitle();
     }
 
     inline void PlayToastNotificationSound(const ImGuiToast& toast)
@@ -531,8 +617,13 @@ namespace ImGui
      * 
      * @param index The index of the notification to remove.
      */
-    inline void RemoveNotification(int index)
+    inline void RemoveNotification(size_t index)
     {
+        if (index >= notifications.size())
+        {
+            return;
+        }
+
         notifications.erase(notifications.begin() + index);
     }
 
@@ -543,193 +634,280 @@ namespace ImGui
      */
     inline void RenderNotifications()
     {
-        const ImVec2 mainWindowSize = GetMainViewport()->Size;
+        for (size_t i = 0; i < notifications.size();)
+        {
+            if (notifications[i].getPhase() == ImGuiToastPhase::Expired)
+            {
+                RemoveNotification(i);
+                continue;
+            }
+            ++i;
+        }
 
-        float height = 0.f;
+        ImGuiViewport* mainViewport = GetMainViewport();
+        ImVec2 workPos = mainViewport->WorkPos;
+        ImVec2 workSize = mainViewport->WorkSize;
 
-        for (size_t i = 0; i < notifications.size(); ++i)
+        #if NOTIFY_RENDER_OUTSIDE_MAIN_WINDOW
+            const int mainMonitorId = static_cast<ImGuiViewportP*>(mainViewport)->PlatformMonitor;
+            ImGuiPlatformIO& platformIO = GetPlatformIO();
+            if (mainMonitorId >= 0 && mainMonitorId < platformIO.Monitors.Size)
+            {
+                workPos = platformIO.Monitors[mainMonitorId].WorkPos;
+                workSize = platformIO.Monitors[mainMonitorId].WorkSize;
+            }
+        #endif
+
+        size_t firstVisible = 0;
+        #if NOTIFY_RENDER_LIMIT > 0
+            if (notifications.size() > NOTIFY_RENDER_LIMIT)
+            {
+                firstVisible = notifications.size() - NOTIFY_RENDER_LIMIT;
+            }
+        #endif
+
+        for (size_t i = 0; i < firstVisible; ++i)
+        {
+            notifications[i].setPaused(false);
+        }
+
+        const float availableWidth = ImMax(1.0f, workSize.x - NOTIFY_PADDING_X * 2.0f);
+        const float toastWidth = ImMin(400.0f, availableWidth);
+        float height = 0.0f;
+
+        for (size_t i = firstVisible; i < notifications.size();)
         {
             ImGuiToast* currentToast = &notifications[i];
+            const char* icon = currentToast->getIcon();
+            const char* title = GetNotificationTitle(*currentToast);
+            const char* content = currentToast->getContent();
+            const char* buttonLabel = currentToast->getButtonLabel();
+            const std::function<void()> action = currentToast->getOnButtonPress();
+            const float opacity = currentToast->getFadePercent();
+            const float visibility = ImClamp(opacity / NOTIFY_OPACITY, 0.0f, 1.0f);
+            const ImVec4 semanticColor = currentToast->getColor();
 
-            // Remove toast if expired
-            if (currentToast->getPhase() == ImGuiToastPhase::Expired)
+            const float bodyWrapWidth = ImMax(40.0f, toastWidth - 128.0f);
+            float estimatedBodyHeight = 0.0f;
+            if (!NOTIFY_NULL_OR_EMPTY(title))
+            {
+                estimatedBodyHeight += CalcTextSize(title, nullptr, false, bodyWrapWidth).y;
+            }
+            if (!NOTIFY_NULL_OR_EMPTY(content))
+            {
+                estimatedBodyHeight += (!NOTIFY_NULL_OR_EMPTY(title) ? 4.0f : 0.0f) +
+                    CalcTextSize(content, nullptr, false, bodyWrapWidth).y;
+            }
+            if (action != nullptr && !NOTIFY_NULL_OR_EMPTY(buttonLabel))
+            {
+                estimatedBodyHeight += 36.0f;
+            }
+            const float estimatedHeight = ImMax(60.0f, ImMax(32.0f, estimatedBodyHeight) + 28.0f);
+
+            char windowName[64];
+            std::snprintf(windowName, sizeof(windowName), "##Toast_%zu", i);
+
+            const float slideOffset = (1.0f - visibility) * 12.0f;
+            SetNextWindowPos(
+                ImVec2{
+                    workPos.x + workSize.x - NOTIFY_PADDING_X,
+                    workPos.y + workSize.y - NOTIFY_PADDING_Y - height + slideOffset
+                },
+                ImGuiCond_Always,
+                ImVec2{ 1.0f, 1.0f });
+            SetNextWindowSizeConstraints(
+                ImVec2{ toastWidth, estimatedHeight },
+                ImVec2{ toastWidth, FLT_MAX });
+            SetNextWindowBgAlpha(opacity);
+
+            PushStyleVar(ImGuiStyleVar_Alpha, opacity);
+            PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 16.0f, 14.0f });
+            PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+            PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ 8.0f, 4.0f });
+            PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{ 10.0f, 6.0f });
+            PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+            PushStyleColor(ImGuiCol_WindowBg, ImVec4{ 0.105f, 0.110f, 0.120f, 1.0f });
+            PushStyleColor(ImGuiCol_Border, ImVec4{ 1.0f, 1.0f, 1.0f, 0.10f });
+            PushStyleColor(ImGuiCol_Text, ImVec4{ 0.96f, 0.965f, 0.975f, 1.0f });
+            PushStyleColor(ImGuiCol_TextDisabled, ImVec4{ 0.70f, 0.72f, 0.76f, 1.0f });
+            PushStyleColor(ImGuiCol_Button, ImVec4{ 1.0f, 1.0f, 1.0f, 0.0f });
+            PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{ 1.0f, 1.0f, 1.0f, 0.08f });
+            PushStyleColor(ImGuiCol_ButtonActive, ImVec4{ 1.0f, 1.0f, 1.0f, 0.12f });
+
+            ImGuiWindowFlags windowFlags = currentToast->getWindowFlags();
+            if (!NOTIFY_USE_DISMISS_BUTTON && action == nullptr)
+            {
+                windowFlags |= ImGuiWindowFlags_NoInputs;
+            }
+
+            bool dismissPressed = false;
+            bool actionPressed = false;
+            bool toastHovered = false;
+            if (Begin(windowName, nullptr, windowFlags))
+            {
+                BringWindowToDisplayFront(GetCurrentWindow());
+
+                PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2{ 6.0f, 0.0f });
+                const ImGuiTableFlags layoutFlags = ImGuiTableFlags_SizingFixedFit |
+                    ImGuiTableFlags_NoSavedSettings |
+                    ImGuiTableFlags_NoPadOuterX;
+                if (BeginTable("##ToastLayout", 3, layoutFlags))
+                {
+                    TableSetupColumn("##ToastIcon", ImGuiTableColumnFlags_WidthFixed, 32.0f);
+                    TableSetupColumn("##ToastBody", ImGuiTableColumnFlags_WidthStretch);
+                    TableSetupColumn("##ToastDismiss", ImGuiTableColumnFlags_WidthFixed, NOTIFY_USE_DISMISS_BUTTON ? 28.0f : 0.0f);
+                    TableNextRow();
+
+                    TableSetColumnIndex(0);
+                    if (!NOTIFY_NULL_OR_EMPTY(icon))
+                    {
+                        Dummy(ImVec2{ 32.0f, 32.0f });
+                        const ImVec2 iconRectMin = GetItemRectMin();
+                        const ImVec2 iconRectMax = GetItemRectMax();
+                        const ImVec2 iconCenter{
+                            (iconRectMin.x + iconRectMax.x) * 0.5f,
+                            (iconRectMin.y + iconRectMax.y) * 0.5f
+                        };
+
+                        ImVec4 iconSurface = semanticColor;
+                        iconSurface.w = 0.14f * visibility;
+                        GetWindowDrawList()->AddCircleFilled(
+                            iconCenter,
+                            14.0f,
+                            ColorConvertFloat4ToU32(iconSurface));
+
+                        ImFont* iconFont = notificationIconFont ? notificationIconFont : GetFont();
+                        PushFont(iconFont);
+                        const ImVec2 iconSize = CalcTextSize(icon);
+                        const float iconFontSize = GetFontSize();
+                        PopFont();
+
+                        ImVec4 iconColor = semanticColor;
+                        iconColor.w = visibility;
+                        GetWindowDrawList()->AddText(
+                            iconFont,
+                            iconFontSize,
+                            ImVec2{
+                                ImFloor(iconCenter.x - iconSize.x * 0.5f),
+                                ImFloor(iconCenter.y - iconSize.y * 0.5f)
+                            },
+                            ColorConvertFloat4ToU32(iconColor),
+                            icon);
+                    }
+
+                    TableSetColumnIndex(1);
+                    if (!NOTIFY_NULL_OR_EMPTY(title))
+                    {
+                        PushTextWrapPos(GetCursorPosX() + GetContentRegionAvail().x);
+                        TextUnformatted(title);
+                        PopTextWrapPos();
+                    }
+
+                    if (!NOTIFY_NULL_OR_EMPTY(content))
+                    {
+                        if (!NOTIFY_NULL_OR_EMPTY(title))
+                        {
+                            Dummy(ImVec2{ 0.0f, 4.0f });
+                        }
+                        PushStyleColor(ImGuiCol_Text, GetStyleColorVec4(ImGuiCol_TextDisabled));
+                        PushTextWrapPos(GetCursorPosX() + GetContentRegionAvail().x);
+                        TextUnformatted(content);
+                        PopTextWrapPos();
+                        PopStyleColor();
+                    }
+
+                    if (action != nullptr && !NOTIFY_NULL_OR_EMPTY(buttonLabel))
+                    {
+                        Dummy(ImVec2{ 0.0f, 8.0f });
+                        const float actionAvailableWidth = ImMax(1.0f, GetContentRegionAvail().x);
+                        const float actionWidth = ImMin(
+                            CalcTextSize(buttonLabel).x + 20.0f,
+                            actionAvailableWidth);
+                        const ImGuiTableFlags actionFlags = ImGuiTableFlags_SizingStretchProp |
+                            ImGuiTableFlags_NoSavedSettings |
+                            ImGuiTableFlags_NoPadOuterX |
+                            ImGuiTableFlags_NoPadInnerX;
+                        if (BeginTable("##ToastActionLayout", 2, actionFlags))
+                        {
+                            TableSetupColumn("##ToastActionSpacer", ImGuiTableColumnFlags_WidthStretch);
+                            TableSetupColumn("##ToastActionButton", ImGuiTableColumnFlags_WidthFixed, actionWidth);
+                            TableNextRow();
+                            TableSetColumnIndex(1);
+                            PushStyleColor(ImGuiCol_Button, ImVec4{ 0.10f, 0.46f, 0.82f, 0.90f });
+                            PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{ 0.12f, 0.52f, 0.90f, 0.96f });
+                            PushStyleColor(ImGuiCol_ButtonActive, ImVec4{ 0.08f, 0.40f, 0.74f, 1.0f });
+                            actionPressed = Button(buttonLabel, ImVec2{ actionWidth, 28.0f });
+                            PopStyleColor(3);
+                            EndTable();
+                        }
+                    }
+
+                    TableSetColumnIndex(2);
+                    #if NOTIFY_USE_DISMISS_BUTTON
+                        PushID("ToastDismiss");
+                        if (notificationIconFont)
+                        {
+                            PushFont(notificationIconFont);
+                        }
+                        dismissPressed = Button(ICON_FA_XMARK, ImVec2{ 28.0f, 28.0f });
+                        if (notificationIconFont)
+                        {
+                            PopFont();
+                        }
+                        PopID();
+                    #endif
+
+                    EndTable();
+                }
+                PopStyleVar();
+
+                ImDrawList* drawList = GetWindowDrawList();
+                const ImVec2 windowPos = GetWindowPos();
+                const ImVec2 windowSize = GetWindowSize();
+                const ImVec2 windowMax{ windowPos.x + windowSize.x, windowPos.y + windowSize.y };
+                toastHovered = IsMouseHoveringRect(windowPos, windowMax, false);
+                currentToast->setPaused(toastHovered);
+                ImVec4 accent = semanticColor;
+                accent.w = 0.95f * visibility;
+                drawList->AddRectFilled(
+                    ImVec2{ windowPos.x, windowPos.y + 8.0f },
+                    ImVec2{ windowPos.x + 3.0f, windowPos.y + windowSize.y - 8.0f },
+                    ColorConvertFloat4ToU32(accent),
+                    1.5f);
+
+                const float progressInset = 8.0f;
+                const float progressWidth = ImMax(0.0f, windowSize.x - progressInset * 2.0f);
+                const float progressY = windowPos.y + windowSize.y - 2.0f;
+                drawList->AddRectFilled(
+                    ImVec2{ windowPos.x + progressInset, progressY },
+                    ImVec2{ windowPos.x + progressInset + progressWidth * currentToast->getLifePercent(), progressY + 2.0f },
+                    ColorConvertFloat4ToU32(accent),
+                    1.0f);
+            }
+
+            const float toastHeight = GetWindowHeight();
+            End();
+
+            currentToast->setPaused(toastHovered);
+
+            PopStyleColor(7);
+            PopStyleVar(7);
+
+            if (dismissPressed)
             {
                 RemoveNotification(i);
                 continue;
             }
 
-            #if NOTIFY_RENDER_LIMIT > 0
-                if (i > NOTIFY_RENDER_LIMIT)
-                {
-                    continue;
-                }
-            #endif
+            height += toastHeight + NOTIFY_PADDING_MESSAGE_Y;
 
-            // Get icon, title and other data
-            const char* icon = currentToast->getIcon();
-            const char* title = currentToast->getTitle();
-            const char* content = currentToast->getContent();
-            const char* defaultTitle = currentToast->getDefaultTitle();
-            const float opacity = currentToast->getFadePercent(); // Get opacity based of the current phase
-
-            // Window rendering
-            ImVec4 textColor = currentToast->getColor();
-            textColor.w = opacity;
-
-            // Generate new unique name for this toast
-            char windowName[50];
-            #ifdef _WIN32
-                sprintf_s(windowName, "##TOAST%d", (int)i);
-            #elif defined(__linux__) || defined(__EMSCRIPTEN__)
-                std::sprintf(windowName, "##TOAST%d", (int)i);
-            #elif defined (__APPLE__)
-                std::snprintf(windowName, 50, "##TOAST%d", (int)i);
-            #else
-                throw "Unsupported platform";
-            #endif
-
-            //PushStyleColor(ImGuiCol_Text, textColor);
-            SetNextWindowBgAlpha(opacity);
-
-            #if NOTIFY_RENDER_OUTSIDE_MAIN_WINDOW
-                short mainMonitorId = static_cast<ImGuiViewportP*>(GetMainViewport())->PlatformMonitor;
-
-                ImGuiPlatformIO& platformIO = GetPlatformIO();
-                ImGuiPlatformMonitor& monitor = platformIO.Monitors[mainMonitorId];
-
-                // Set notification window position to bottom right corner of the monitor
-                SetNextWindowPos(ImVec2(monitor.WorkPos.x + monitor.WorkSize.x - NOTIFY_PADDING_X, monitor.WorkPos.y + monitor.WorkSize.y - NOTIFY_PADDING_Y - height), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-            #else
-                // Set notification window position to bottom right corner of the main window, considering the main window size and location in relation to the display
-                ImVec2 mainWindowPos = GetMainViewport()->Pos;
-                SetNextWindowPos(ImVec2(mainWindowPos.x + mainWindowSize.x - NOTIFY_PADDING_X, mainWindowPos.y + mainWindowSize.y - NOTIFY_PADDING_Y - height), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-            #endif
-
-            // Set notification window flags
-            if (!NOTIFY_USE_DISMISS_BUTTON && currentToast->getOnButtonPress() == nullptr)
+            if (actionPressed && action)
             {
-                currentToast->setWindowFlags(NOTIFY_DEFAULT_TOAST_FLAGS | ImGuiWindowFlags_NoInputs);
+                action();
             }
 
-            Begin(windowName, nullptr, currentToast->getWindowFlags());
-
-            // Render over all other windows
-            BringWindowToDisplayFront(GetCurrentWindow());
-
-            // Here we render the toast content
-            {
-                PushTextWrapPos(mainWindowSize.x / 3.f); // We want to support multi-line text, this will wrap the text after 1/3 of the screen width
-
-                bool wasTitleRendered = false;
-
-                // If an icon is set
-                if (!NOTIFY_NULL_OR_EMPTY(icon))
-                {
-                    if (notificationIconFont)
-                    {
-                        PushFont(notificationIconFont);
-                    }
-                    TextColored(textColor, "%s", icon);
-                    if (notificationIconFont)
-                    {
-                        PopFont();
-                    }
-                    wasTitleRendered = true;
-                }
-
-                // If a title is set
-                if (!NOTIFY_NULL_OR_EMPTY(title))
-                {
-                    // If a title and an icon is set, we want to render on same line
-                    if (!NOTIFY_NULL_OR_EMPTY(icon))
-                        SameLine();
-
-                    Text("%s", title); // Render title text
-                    wasTitleRendered = true;
-                } else 
-                if (!NOTIFY_NULL_OR_EMPTY(defaultTitle))
-                {
-                    if (!NOTIFY_NULL_OR_EMPTY(icon))
-                        SameLine();
-
-                    Text("%s", defaultTitle); // Render default title text (ImGuiToastType_Success -> "Success", etc...)
-                    wasTitleRendered = true;
-                }
-
-                // If a dismiss button is enabled
-                if (NOTIFY_USE_DISMISS_BUTTON)
-                {
-                    // If a title or content is set, we want to render the button on the same line
-                    if (wasTitleRendered || !NOTIFY_NULL_OR_EMPTY(content))
-                    {
-                        SameLine();
-                    }
-
-                    // Render the dismiss button on the top right corner
-                    // NEEDS TO BE REWORKED
-                    float scale = 0.8f;
-
-                    if (CalcTextSize(content).x > GetContentRegionAvail().x)
-                    {
-                        scale = 0.8f;
-                    }
-
-                    SetCursorPosX(GetCursorPosX() + (GetWindowSize().x - GetCursorPosX()) * scale);
-
-                    // If the button is pressed, we want to remove the notification
-                    if (notificationIconFont)
-                    {
-                        PushFont(notificationIconFont);
-                    }
-                    const bool dismissPressed = Button(ICON_FA_XMARK);
-                    if (notificationIconFont)
-                    {
-                        PopFont();
-                    }
-
-                    if (dismissPressed)
-                    {
-                        RemoveNotification(i);
-                    }
-                }
-
-                // In case ANYTHING was rendered in the top, we want to add a small padding so the text (or icon) looks centered vertically
-                if (wasTitleRendered && !NOTIFY_NULL_OR_EMPTY(content))
-                {
-                    SetCursorPosY(GetCursorPosY() + 5.f); // Must be a better way to do this!!!!
-                }
-
-                // If a content is set
-                if (!NOTIFY_NULL_OR_EMPTY(content))
-                {
-                    if (wasTitleRendered)
-                    {
-                        #if NOTIFY_USE_SEPARATOR
-                            Separator();
-                        #endif
-                    }
-
-                    Text("%s", content); // Render content text
-                }
-
-                // If a button is set
-                if (currentToast->getOnButtonPress() != nullptr)
-                {
-                    // If the button is pressed, we want to execute the lambda function
-                    if (Button(currentToast->getButtonLabel()))
-                    {
-                        currentToast->getOnButtonPress()();
-                    }
-                }
-
-                PopTextWrapPos();
-            }
-
-            // Save height for next toasts
-            height += GetWindowHeight() + NOTIFY_PADDING_MESSAGE_Y;
-
-            // End
-            End();
+            ++i;
         }
     }
 }
