@@ -254,11 +254,16 @@ void SharedPictureData::Swap(SharedPictureData &other)
 	std::swap(colorSpace,     other.colorSpace    );
 	std::swap(trc,            other.trc           );
     std::swap(flags,          other.flags         );
+	properties.swap(other.properties);
 }
 
 BaseProperty *SharedPictureData::AllocateProperty(PropertyType type)
 {
 	BaseProperty *p = AllocateSideData(type);
+	if (!p)
+	{
+		return nullptr;
+	}
 	p->type = type;
 	properties.emplace_back(p);
 
