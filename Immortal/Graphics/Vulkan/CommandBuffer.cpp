@@ -158,6 +158,30 @@ CommandBuffer::CommandBuffer(CommandPool *commandPool, VkCommandBufferLevel leve
     Check(commandPool->Allocate(&handle, 1, level));
 }
 
+VkImageLayout CommandBuffer::GetTrackedImageLayout(const Texture *texture) const
+{
+    if (!texture || !commandPool)
+    {
+        return VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+
+    Device *device = commandPool->GetAddress<Device>();
+    return device ? device->GetImageLayout(*texture) : VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
+void CommandBuffer::SetTrackedImageLayout(Texture *texture, VkImageLayout layout)
+{
+    if (!texture || !commandPool)
+    {
+        return;
+    }
+
+    if (Device *device = commandPool->GetAddress<Device>())
+    {
+        device->SetImageLayout(*texture, layout);
+    }
+}
+
 CommandBuffer::~CommandBuffer()
 {
 	Destroy(commandPool);
@@ -429,7 +453,7 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const Cl
             colorImageBarriers.emplace_back(ImageBarrier{
 			    colorAttachments[i],
                 subresourceRange,
-			    colorAttachments[i].GetLayout(),
+			    GetTrackedImageLayout(&colorAttachments[i]),
 			    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 VK_ACCESS_NONE,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -475,7 +499,7 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const Cl
             depthImageBarriers.emplace_back(ImageBarrier{
 			    depthAttachment,
 			    subresourceRange,
-			    depthAttachment.GetLayout(),
+			    GetTrackedImageLayout(&depthAttachment),
 			    depthRtLayout,
 			    VK_ACCESS_NONE,
 			    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -493,8 +517,13 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const Cl
             barrier.Swap();
 			if (barrier.newLayout == VK_IMAGE_LAYOUT_UNDEFINED)
             {
-				barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-				depthAttachment.SetLayout(barrier.newLayout);
+				const bool depthOnly = IsDepthOnlyFormat(depthAttachment.GetFormat());
+				barrier.newLayout = renderTarget->IsSwapchainTarget()
+					? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+					: (depthOnly
+						? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+						: VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+				SetTrackedImageLayout(&depthAttachment, barrier.newLayout);
             }
         };
 
@@ -511,16 +540,18 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const Cl
             {
                 auto &barrier = colorImageBarriers[i];
                 barrier.Swap();
-                if (colorAttachments[i].GetLayout() == VK_IMAGE_LAYOUT_UNDEFINED)
+				if (GetTrackedImageLayout(&colorAttachments[i]) == VK_IMAGE_LAYOUT_UNDEFINED)
                 {
-                    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                    colorAttachments[i].SetLayout(barrier.newLayout);
+                    barrier.newLayout = renderTarget->IsSwapchainTarget()
+                        ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+                        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+					SetTrackedImageLayout(&colorAttachments[i], barrier.newLayout);
                 }
             }
             if (renderTarget->IsSwapchainTarget())
             {
                 colorImageBarriers[0].newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-                colorAttachments[0].SetLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+				SetTrackedImageLayout(&colorAttachments[0], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             }
         }
 
@@ -585,7 +616,7 @@ void CommandBuffer::EndRenderTarget()
         {
             PipelineImageBarrier(
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                colorImageBarriers[0].newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                 colorImageBarriers.data(),
                 uint32_t(colorImageBarriers.size())
             );
@@ -595,7 +626,7 @@ void CommandBuffer::EndRenderTarget()
         {
 			PipelineImageBarrier(
 			    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-			    VK_PIPELINE_STAGE_TRANSFER_BIT,
+			    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
 			    depthImageBarriers.data(),
 			    uint32_t(depthImageBarriers.size())
             );
@@ -756,7 +787,8 @@ void CommandBuffer::CopyBufferToImage(SuperTexture *_texture, uint32_t subresour
     std::vector<VkBufferImageCopy> bufferCopyRegions;
 
     uint32_t arrayLayers = texture->Image::GetArrayLayers();
-	uint32_t mipLevels   = texture->Image::GetMipLevels();
+    uint32_t mipLevels   = texture->Image::GetMipLevels();
+    const VkImageLayout oldLayout = GetTrackedImageLayout(texture);
 
     Format format = texture->GetFormat();
     auto &[width, height, depth] = texture->GetExtent();
@@ -785,14 +817,14 @@ void CommandBuffer::CopyBufferToImage(SuperTexture *_texture, uint32_t subresour
     ImageBarrier barrier{
         *texture,
         subresourceRange,
-	    texture->GetLayout(),
+	    oldLayout,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        0,
+	    oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 0u : VkAccessFlags(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT),
         VK_ACCESS_TRANSFER_WRITE_BIT
     };
 
     PipelineImageBarrier(
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
         &barrier
         );
@@ -805,12 +837,15 @@ void CommandBuffer::CopyBufferToImage(SuperTexture *_texture, uint32_t subresour
         bufferCopyRegions.data()
         );
 
-	texture->SetLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	const VkImageLayout finalLayout = texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT
+		? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	SetTrackedImageLayout(texture, finalLayout);
 	barrier.Swap();
-	barrier.To(texture->GetLayout());
+	barrier.To(finalLayout);
+	barrier.To(VkAccessFlags(VK_ACCESS_SHADER_READ_BIT | (finalLayout == VK_IMAGE_LAYOUT_GENERAL ? VK_ACCESS_SHADER_WRITE_BIT : 0)));
     PipelineImageBarrier(
         VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
         &barrier
         );
 }
@@ -819,6 +854,7 @@ void CommandBuffer::CopyImageToBuffer(SuperBuffer *_buffer, SuperTexture *_textu
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
     Buffer  *buffer  = InterpretAs<Buffer>(_buffer);
+	const VkImageLayout originalLayout = GetTrackedImageLayout(texture);
 
     uint32_t arrayLayers = texture->Image::GetArrayLayers();
 	uint32_t mipLevels   = texture->Image::GetMipLevels();
@@ -877,35 +913,57 @@ void CommandBuffer::CopyImageToBuffer(SuperBuffer *_buffer, SuperTexture *_textu
     VkImageSubresourceRange subresourceRange{
         .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
         .baseMipLevel   = subresource,
-        .levelCount     = mipLevels,
+        .levelCount     = 1,
         .baseArrayLayer = 0,
         .layerCount     = arrayLayers,
     };
 
+    const VkImageLayout restoreLayout = originalLayout == VK_IMAGE_LAYOUT_UNDEFINED
+        ? ((texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+            ? VK_IMAGE_LAYOUT_GENERAL
+            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        : originalLayout;
+
     ImageBarrier barrier{
         *texture,
         subresourceRange,
-	    texture->GetLayout(),
+	    originalLayout,
         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        0,
+        originalLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 0u : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
         VK_ACCESS_TRANSFER_READ_BIT
     };
 
     PipelineImageBarrier(
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
         &barrier
         );
 
     CopyImageToBuffer2(&copyInfo);
-	texture->SetLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	SetTrackedImageLayout(texture, restoreLayout);
 	barrier.Swap();
-	barrier.To(texture->GetLayout());
+	barrier.To(restoreLayout);
+	barrier.To(restoreLayout == VK_IMAGE_LAYOUT_GENERAL
+		? VkAccessFlags(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
+		: VK_ACCESS_SHADER_READ_BIT);
     PipelineImageBarrier(
         VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
         &barrier
         );
+
+	VkBufferMemoryBarrier readbackBarrier{
+		.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+		.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.buffer = *buffer,
+		.offset = 0,
+		.size = VK_WHOLE_SIZE,
+	};
+	PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+		0, 0, nullptr, 1, &readbackBarrier, 0, nullptr);
 }
 
 void CommandBuffer::MemoryCopy(SuperBuffer *_buffer, uint32_t size, const void *data, uint32_t offset)
@@ -948,6 +1006,18 @@ void CommandBuffer::MemoryCopy(SuperBuffer *_dst, uint32_t dstOffset, SuperBuffe
 	};
 
 	CopyBuffer(*src, *dst, 1, &copyRegion);
+	VkBufferMemoryBarrier barrier{
+		.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+		.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.buffer = *dst,
+		.offset = dstOffset,
+		.size = size,
+	};
+	PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+		0, 0, nullptr, 1, &barrier, 0, nullptr);
 }
 
 void CommandBuffer::SubmitCommandBuffer(SuperCommandBuffer *secondaryCommandBuffer)
@@ -1007,16 +1077,24 @@ void CommandBuffer::DispatchRays(const DeviceAddressRegion *rayGenerationShaderR
 void CommandBuffer::SetImageLayout(SuperTexture *_texture, ImageLayout layout, PipelineStage from, PipelineStage to, const SubresourceRange *pSubresourceRange)
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
+	if (!texture || !pSubresourceRange)
+	{
+		return;
+	}
     
-    VkImageLayout oldLayout = texture->GetLayout();
+    VkImageLayout oldLayout = GetTrackedImageLayout(texture);
 	VkImageLayout newLayout = CAST(layout);
+	if (newLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+	{
+		return;
+	}
 
 	if (oldLayout == newLayout)
 	{
 		return;
 	}
 
-	texture->SetLayout(newLayout);
+	SetTrackedImageLayout(texture, newLayout);
 	VkImageMemoryBarrier barrier = {
 		.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
 		.pNext               = nullptr,
@@ -1054,6 +1132,12 @@ void CommandBuffer::SetImageLayout(SuperTexture *_texture, ImageLayout layout, P
 
 		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
 			barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			break;
+
+		case VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL:
+		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+		case VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL:
+			barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
 			break;
 
 		case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
@@ -1095,7 +1179,13 @@ void CommandBuffer::SetImageLayout(SuperTexture *_texture, ImageLayout layout, P
 			break;
 
 		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
-			barrier.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			break;
+
+		case VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL:
+		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+		case VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL:
+			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 			break;
 
 		case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
@@ -1155,8 +1245,14 @@ void CommandBuffer::CopyTexture(SuperTexture *_dst, SuperTexture *_src)
 
 	CopyImage(*src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-	SetImageLayout(src, ImageLayout::General, PipelineStage::Transfer, PipelineStage::All, &kAllSubresources);
-	SetImageLayout(dst, ImageLayout::Present, PipelineStage::Transfer, PipelineStage::All, &kAllSubresources);
+	const ImageLayout srcFinal = (src->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+		? ImageLayout::General
+		: ImageLayout::ShaderResource;
+	const ImageLayout dstFinal = (dst->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+		? ImageLayout::General
+		: ImageLayout::ShaderResource;
+	SetImageLayout(src, srcFinal, PipelineStage::Transfer, PipelineStage::All, &kAllSubresources);
+	SetImageLayout(dst, dstFinal, PipelineStage::Transfer, PipelineStage::All, &kAllSubresources);
 }
 
 }

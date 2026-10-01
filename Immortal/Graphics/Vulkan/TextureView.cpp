@@ -164,10 +164,17 @@ VkDescriptorImageInfo TextureView::GetDescriptorInfo(VkDescriptorType descriptor
     const bool storage = descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 	const VkImageView descriptorHandle = storage ? GetStorageImageView() : GetSampledImageView();
     SLASSERT(descriptorHandle && "The texture view is incompatible with the requested descriptor type");
+    const VkImageLayout sampledLayout = IsDepthFormat(texture->GetFormat())
+        ? (IsDepthOnlyFormat(texture->GetFormat())
+            ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+            : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     return {
         .sampler = VK_NULL_HANDLE,
         .imageView = descriptorHandle,
-        .imageLayout = storage ? VK_IMAGE_LAYOUT_GENERAL : texture->GetLayout(),
+        .imageLayout = storage
+            ? VK_IMAGE_LAYOUT_GENERAL
+            : sampledLayout,
     };
 }
 

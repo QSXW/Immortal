@@ -84,8 +84,6 @@ void Texture::SetName(const char *name)
 
 void Texture::Construct(Device *device, VkFormat format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, VkImageUsageFlags usage, VkSampleCountFlags sampleFlags)
 {
-    layout = VK_IMAGE_LAYOUT_UNDEFINED;
-
     VkImageCreateInfo imageCreateInfo{
         .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext         = nullptr,

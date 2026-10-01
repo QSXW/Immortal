@@ -201,6 +201,14 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 	}
 
 	Texture *texture = InterpretAs<Texture>(_texture);
+	// Descriptor updates describe the layout required at the shader access
+	// point. The command buffer owns the actual image transition; never copy
+	// an uninitialized resource layout into a descriptor.
+	VkImageLayout imageLayout = descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+		? VK_IMAGE_LAYOUT_GENERAL
+		: ((texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+			? VK_IMAGE_LAYOUT_GENERAL
+			: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if (UsesDescriptorHeap())
     {
         if (descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -209,14 +217,14 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
         }
         else
         {
-            WriteHeapImage(slot, descriptorType, texture->GetImageView().GetCreateInfo(), texture->GetLayout());
+            WriteHeapImage(slot, descriptorType, texture->GetImageView().GetCreateInfo(), imageLayout);
         }
         return;
     }
     VkDescriptorImageInfo descriptorImageInfo = {
         .sampler     = VK_NULL_HANDLE,
 		.imageView   = texture->GetImageView(),
-		.imageLayout = texture->GetLayout()
+		.imageLayout = imageLayout
     };
 
     VkWriteDescriptorSet writeDescriptorSet{

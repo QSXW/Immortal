@@ -232,6 +232,43 @@ public:
         vkDestroyImage(handle, image, pAllocator);
     }
 
+    // Vulkan image layouts are command-buffer state.  Keep only the engine's
+    // cross-command-buffer bookkeeping here; the actual transitions are
+    // emitted by CommandBuffer::SetImageLayout and the copy/render helpers.
+    VkImageLayout GetImageLayout(VkImage image) const
+    {
+        if (image == VK_NULL_HANDLE)
+        {
+            return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+
+        std::lock_guard lock{ imageLayoutMutex };
+        auto it = imageLayouts.find(image);
+        return it == imageLayouts.end() ? VK_IMAGE_LAYOUT_UNDEFINED : it->second;
+    }
+
+    void SetImageLayout(VkImage image, VkImageLayout layout)
+    {
+        if (image == VK_NULL_HANDLE)
+        {
+            return;
+        }
+
+        std::lock_guard lock{ imageLayoutMutex };
+        imageLayouts[image] = layout;
+    }
+
+    void ForgetImageLayout(VkImage image)
+    {
+        if (image == VK_NULL_HANDLE)
+        {
+            return;
+        }
+
+        std::lock_guard lock{ imageLayoutMutex };
+        imageLayouts.erase(image);
+    }
+
     void GetImageSubresourceLayout(VkImage image, VkImageSubresource const *pSubresource, VkSubresourceLayout *pLayout)
     {
         vkGetImageSubresourceLayout(handle, image, pSubresource, pLayout);
@@ -1568,6 +1605,9 @@ protected:
 
     std::mutex mutex;
     std::unordered_map<uint32_t, URef<CommandPool>> commandPools;
+
+    mutable std::mutex imageLayoutMutex;
+    std::unordered_map<VkImage, VkImageLayout> imageLayouts;
 
     bool isSubmitted = false;
 

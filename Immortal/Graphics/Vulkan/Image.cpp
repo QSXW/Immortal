@@ -67,6 +67,11 @@ Image::Image(Device *device, VkImage handle, const VkExtent3D &extent, VkFormat 
     properties.usage       = imageUsage;
 	properties.arrayLayers = arrayLayers;
     properties.mipLevels   = mipLevels;
+
+    if (device && handle)
+    {
+        device->SetImageLayout(handle, VK_IMAGE_LAYOUT_UNDEFINED);
+    }
 }
 
 Image::Image(Device *device, const VkExtent3D &extent, VkFormat format, VkImageUsageFlags imageUsage, VmaMemoryUsage memoryUsage, VkSampleCountFlagBits sampleCount, uint32_t mipLevels, uint32_t arrayLayers, VkImageTiling tiling, VkImageCreateFlags flags, uint32_t numQueueFamilies, const uint32_t* queueFamilies) :
@@ -126,12 +131,22 @@ void Image::Instantiate(VmaMemoryUsage memoryUsage)
     }
 
     Check(device->Create(&properties, &memoryInfo, &handle, &memory));
+
+    if (device && handle)
+    {
+        device->SetImageLayout(handle, VK_IMAGE_LAYOUT_UNDEFINED);
+    }
 }
 
 void Image::Release()
 {
-    if (handle != VK_NULL_HANDLE && memory != VK_NULL_HANDLE && device != nullptr)
-    {
+    if (handle != VK_NULL_HANDLE && device != nullptr)
+	{
+		Device *currentDevice = device;
+		currentDevice->ForgetImageLayout(handle);
+
+		if (memory != VK_NULL_HANDLE)
+		{
 		/*
         struct {
             Device *device = nullptr;
@@ -150,9 +165,11 @@ void Image::Release()
             );
             });
         */
-		device->Destroy(handle, memory);
+		currentDevice->Destroy(handle, memory);
+		}
         handle = VK_NULL_HANDLE;
 		device = nullptr;
+		memory = VK_NULL_HANDLE;
     }
 }
 

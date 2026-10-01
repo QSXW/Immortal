@@ -19,6 +19,7 @@ namespace Vulkan
 class CommandPool;
 class Pipeline;
 class QueryPool;
+class Texture;
 class IMMORTAL_API CommandBuffer : public SuperCommandBuffer, public Handle<VkCommandBuffer>
 {
 public:
@@ -1317,6 +1318,10 @@ public:
     }
 
 protected:
+    VkImageLayout GetTrackedImageLayout(const Texture *texture) const;
+
+    void SetTrackedImageLayout(Texture *texture, VkImageLayout layout);
+
     void __Record()
     {
         count++;

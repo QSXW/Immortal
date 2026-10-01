@@ -39,10 +39,17 @@ public:
 
     VkDescriptorImageInfo GetDescriptorInfo() const
     {
+        const VkImageLayout sampledLayout = IsDepthFormat(GetFormat())
+            ? (IsDepthOnlyFormat(GetFormat())
+                ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+                : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		return VkDescriptorImageInfo{
             .sampler     = VK_NULL_HANDLE,
             .imageView   = view,
-            .imageLayout = layout,
+			.imageLayout = (GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+				? VK_IMAGE_LAYOUT_GENERAL
+				: sampledLayout,
         };
     }
 
@@ -71,16 +78,6 @@ public:
 		return Image::GetFormat();
     }
 
-    VkImageLayout GetLayout() const
-    {
-		return layout;
-    }
-  
-    void SetLayout(VkImageLayout value)
-    {
-		layout = value;
-    }
-
     void Swap(Texture &other)
 	{
 		Image::Swap(other);
@@ -89,14 +86,11 @@ public:
 		std::swap(_mipLevels,   other._mipLevels  );
 		std::swap(_arrayLayers, other._arrayLayers);
 		std::swap( view,        other.view        );
-		std::swap( layout,      other.layout      );
 		std::swap(storageMipViews, other.storageMipViews);
 	}
 
 protected:
     ImageView view;
-
-    VkImageLayout layout{ VK_IMAGE_LAYOUT_UNDEFINED };
 
 	mutable std::vector<VkImageView> storageMipViews;
 };
