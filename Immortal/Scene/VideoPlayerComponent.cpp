@@ -3535,6 +3535,18 @@ CodecError VideoPlayerComponent::GetStreamInfo(MediaType type, CodecInfo &stream
 	return player->GetStreamInfo(type, streamInfo);
 }
 
+CodecError VideoPlayerComponent::GetMetadata(Vision::FFFormat::MetadataSections &sections) const
+{
+	sections.clear();
+	if (!player)
+	{
+		return CodecError::InvalidArguments;
+	}
+	std::lock_guard lock{ player->mutex.demux };
+	const auto *format = player->demuxer.InterpretAs<Vision::FFFormat>();
+	return format ? format->GetMetadata(sections) : CodecError::NotFound;
+}
+
 ColorSpace VideoPlayerComponent::GetVideoColorSpace() const
 {
 	return player ? player->GetVideoColorSpace() : ColorSpace::Unspecified;

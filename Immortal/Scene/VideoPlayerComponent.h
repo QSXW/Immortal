@@ -8,6 +8,7 @@
 
 #include "Component.h"
 #include "Vision/Codec.h"
+#include "Vision/MediaFormat/FFFormat.h"
 #include <array>
 #include <deque>
 #include <limits>
@@ -125,6 +126,9 @@ struct VideoPlayerComponent : public IObject, public Component
     bool HasStream(MediaType type) const;
 
     CodecError GetStreamInfo(MediaType type, CodecInfo &streamInfo);
+
+    /// Snapshot metadata from the current demuxer without reopening the source.
+    CodecError GetMetadata(Vision::FFFormat::MetadataSections &sections) const;
 
     ColorSpace GetVideoColorSpace() const;
 
