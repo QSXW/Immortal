@@ -265,6 +265,17 @@ if (CUDA_SDK_PATH)
     endif()
 endif()
 
+# FFmpeg's CUDA interop uses the redistributable Driver ABI declarations from
+# nv-codec-headers.  Keep them in-tree as a submodule so compiling Immortal
+# does not require the CUDA Toolkit headers.
+set(NV_CODEC_HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/nv-codec-headers")
+if (EXISTS "${NV_CODEC_HEADERS_DIR}/include/ffnvcodec/dynlink_cuda.h")
+    add_library(NVCodecHeaders INTERFACE)
+    target_include_directories(NVCodecHeaders INTERFACE
+        "${NV_CODEC_HEADERS_DIR}/include")
+    set_property(TARGET NVCodecHeaders PROPERTY FOLDER "3rdparty")
+endif()
+
 # imgui
 set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/imgui")
 set(IMGUI_FILES

@@ -5,6 +5,7 @@
 #include "Vision/Types.h"
 #include "Vision/Codec.h"
 #include "Vision/Common/Animator.h"
+#include "FFHardwareContext.h"
 #include "Memory/MemoryResource.h"
 #include "Graphics/LightGraphics.h"
 #include "Math/Math.h"
@@ -178,11 +179,9 @@ public:
 
     void FlushAudioFifo();
 
-    CodecError CreateHardwareAccelerateDevice(const AVCodec *codec);
-
     CodecError InitializeDecoder(int codecId, const AVStream *stream = nullptr);
 
-    CodecError ReopenDecoderAsSoftware();
+    CodecError RecoverDecoder(CodecError error);
 
     Rational GetFramerate() const;
 
@@ -212,6 +211,8 @@ public:
     }
 
 protected:
+    void UpdateDecoderOutput();
+
     CodecError RescaleAudioSamples(int numOutSamples, uint8_t *const *out, int outSampleRate, int numInSamples, const uint8_t *const *in, int inSampleRate, int dataSize);
 
     CodecError EncodeFrame(AVFrame *frame);
@@ -219,7 +220,7 @@ protected:
 protected:
     AVCodecContext *handle;
 
-    AVBufferRef *device;
+    FFHardwareContext::DecoderContext hardware;
 
     SwrContext *swrContext;
 
@@ -234,8 +235,6 @@ protected:
     PictureMemoryType type;
 
     URef<MemoryResource> memoryResource;
-
-    int hwaccelType;
 
     int64_t pts;
 
@@ -270,8 +269,6 @@ protected:
     AudioFormatSpec decodedAudioFormat{};
 
     const AVStream *decoderStream = nullptr;
-    int decoderCodecId = 0;
-    bool hardwareFallbackAttempted = false;
 
     mutable String lastError;
 #endif // HAVE_FFMPEG

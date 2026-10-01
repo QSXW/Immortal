@@ -270,3 +270,10 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     ImmortalAudio
     ImmortalGraphics
     ImmortalVision)
+
+# VideoPlayerComponent and the public FFCodec/FFHardwareContext headers are
+# compiled as part of this target.  Keep FFmpeg's include directories and
+# link interface visible here as well as through ImmortalVision.
+if (TARGET FFmpeg)
+    target_link_libraries(${PROJECT_NAME} PUBLIC FFmpeg)
+endif()

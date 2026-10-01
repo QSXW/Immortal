@@ -1,7 +1,7 @@
 #include "FFCodec.h"
+#include "FFHardwareContext.h"
 #include "Vision/MediaFormat/FFFormat.h"
 #include "Vision/Processing/ColorSpace.h"
-#include "Render/Graphics.h"
 #include "Audio/Device.h"
 #include "Shared/Log.h"
 #include "Vision/Image/ICC.h"
@@ -26,15 +26,14 @@ extern "C" {
 #include <libavutil/mathematics.h>
 #include <libavutil/display.h>
 #include <libavutil/dict.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/channel_layout.h>
 #include <libswresample/swresample.h>
 #include <libavutil/audio_fifo.h>
-#ifdef _WIN32
-#include <libavutil/hwcontext_d3d12va.h>
-#include <d3d12.h>
-#endif
+#include <libavutil/dovi_meta.h>
 }
 
 #include "Shared/Async.h"
@@ -180,9 +179,11 @@ static inline AVColorRange EncoderColorRange(VideoColorRange value, AVPixelForma
     CASE(Format::YUV420P10,    AV_PIX_FMT_YUV420P10) \
     CASE(Format::YUV422P10,    AV_PIX_FMT_YUV422P10) \
     CASE(Format::YUV444P10,    AV_PIX_FMT_YUV444P10) \
+    CASE(Format::YUV444P10MSB,  AV_PIX_FMT_YUV444P10MSB) \
     CASE(Format::YUV420P12,    AV_PIX_FMT_YUV420P12) \
 	CASE(Format::YUV422P12,    AV_PIX_FMT_YUV422P12) \
 	CASE(Format::YUV444P12,    AV_PIX_FMT_YUV444P12) \
+    CASE(Format::YUV444P12MSB,  AV_PIX_FMT_YUV444P12MSB) \
     CASE(Format::YUV420P16,    AV_PIX_FMT_YUV420P16) \
 	CASE(Format::YUV422P16,    AV_PIX_FMT_YUV422P16) \
 	CASE(Format::YUV444P16,    AV_PIX_FMT_YUV444P16) \
@@ -192,7 +193,12 @@ static inline AVColorRange EncoderColorRange(VideoColorRange value, AVPixelForma
 	CASE(Format::P016,         AV_PIX_FMT_P016     ) \
 	CASE(Format::P210,         AV_PIX_FMT_P210     ) \
 	CASE(Format::P212,         AV_PIX_FMT_P212     ) \
-	CASE(Format::P216,         AV_PIX_FMT_P216     ) \
+    CASE(Format::P216,         AV_PIX_FMT_P216     ) \
+    CASE(Format::NV16,         AV_PIX_FMT_NV16     ) \
+    CASE(Format::NV24,         AV_PIX_FMT_NV24     ) \
+    CASE(Format::P410,         AV_PIX_FMT_P410     ) \
+	CASE(Format::P412,         AV_PIX_FMT_P412     ) \
+	CASE(Format::P416,         AV_PIX_FMT_P416     ) \
 	CASE(Format::Y210,         AV_PIX_FMT_Y210     ) \
 	CASE(Format::Y216,         AV_PIX_FMT_Y216     ) \
 	CASE(Format::R8G8B8_UNORM, AV_PIX_FMT_RGB24    ) \
@@ -2041,7 +2047,6 @@ FFCodec::FFCodec(const char *name) :
     IClass{name},
     VideoCodec{name},
     handle{},
-    device{},
     swrContext{},
     scaler{},
     type{PictureMemoryType::System},
@@ -2275,18 +2280,7 @@ FFCodec::FFCodec(const CodecInfo &encodeInfo) :
 
 FFCodec::~FFCodec()
 {
-	if (device)
-	{
-		av_buffer_unref(&device);
-	}
-    if (handle)
-    {
-        if (handle->extradata)
-        {
-            av_freep(&handle->extradata);
-        }
-        avcodec_free_context(&handle);
-    }
+	FFHardwareContext::CloseDecoder(&hardware, &handle);
 	if (frame)
 	{
 		av_frame_free(&frame);
@@ -2305,6 +2299,10 @@ FFCodec::~FFCodec()
 
 CodecError FFCodec::Decode(const CodedFrame &codedFrame)
 {
+	if (!handle)
+	{
+		return CodecError::FailedToOpenFile;
+	}
 	char err[64];
     int ret = 0;
     auto packet = codedFrame.InterpretAs<AVPacket>();
@@ -2316,35 +2314,29 @@ CodecError FFCodec::Decode(const CodedFrame &codedFrame)
     }
     else
     {
-		ret = avcodec_send_packet(handle, packet);
-		if (ret == AVERROR(EAGAIN))
+		for (;;)
 		{
-			// libavcodec: input buffer full — must drain avcodec_receive_frame first, then resend this packet.
-			// (Same contract as ffplay decoder_decode_frame when send_packet returns EAGAIN.)
-			return CodecError::Again;
-		}
-		if (ret < 0)
-		{
-			if (ret != AVERROR_EOF)
+			ret = avcodec_send_packet(handle, packet);
+			if (ret == AVERROR(EAGAIN))
 			{
-				if (device && ReopenDecoderAsSoftware() == CodecError::Success)
-				{
-					ret = avcodec_send_packet(handle, packet);
-					if (ret == AVERROR(EAGAIN))
-					{
-						return CodecError::Again;
-					}
-					if (ret >= 0 || ret == AVERROR_EOF)
-					{
-						if (packet)
-						{
-							handle->time_base = packet->time_base;
-						}
-						return CodecError::Success;
-					}
-				}
+				// libavcodec: input buffer full — must drain avcodec_receive_frame first, then resend this packet.
+				// (Same contract as ffplay decoder_decode_frame when send_packet returns EAGAIN.)
+				return CodecError::Again;
+			}
+			if (ret >= 0 || ret == AVERROR_EOF)
+			{
+				break;
+			}
+			if (ret == AVERROR(ENOMEM))
+			{
+				return CodecError::OutOfMemory;
+			}
+
+			const CodecError recovery = RecoverDecoder(CodecError::ExternalFailed);
+			if (recovery != CodecError::Again)
+			{
 				CLOG_ERROR("Failed to decode frame - {}", AVERR_STR(ret));
-				return CodecError::ExternalFailed;
+				return recovery;
 			}
 		}
 
@@ -2359,6 +2351,10 @@ CodecError FFCodec::Decode(const CodedFrame &codedFrame)
 
 CodecError FFCodec::GetPicture(Picture &picture)
 {
+    if (!handle || !frame)
+    {
+        return CodecError::FailedToOpenFile;
+    }
     int ret = avcodec_receive_frame(handle, frame);
     if (ret < 0)
     {
@@ -2370,93 +2366,69 @@ CodecError FFCodec::GetPicture(Picture &picture)
         {
             return CodecError::EndOfFile;
         }
-		if (device && ReopenDecoderAsSoftware() == CodecError::Success)
-		{
-			return CodecError::Again;
-		}
-        return CodecError::ExternalFailed;
+        if (ret == AVERROR(ENOMEM))
+        {
+            return CodecError::OutOfMemory;
+        }
+        return RecoverDecoder(CodecError::ExternalFailed);
     }
 
     AVRational timeBase = handle->time_base;
     if (handle->codec_type == AVMEDIA_TYPE_VIDEO)
     {
-        const AVPixelFormat decodedPixelFormat = (AVPixelFormat)frame->format;
-        const AVPixFmtDescriptor *decodedFormatDescriptor = av_pix_fmt_desc_get(decodedPixelFormat);
-        const bool hardwareFrame = decodedFormatDescriptor &&
-            (decodedFormatDescriptor->flags & AV_PIX_FMT_FLAG_HWACCEL);
+        AVFrame *ref = av_frame_alloc();
+        if (!ref)
+        {
+            return CodecError::OutOfMemory;
+        }
+        const CodecError mapResult = FFHardwareContext::MapDecoderFrame(
+            &hardware, ref, frame, AV_HWFRAME_MAP_READ);
+        if (mapResult != CodecError::Success)
+        {
+            av_frame_free(&ref);
+            av_frame_unref(frame);
+            return RecoverDecoder(mapResult);
+        }
         bool directDeviceFrame = false;
 #ifdef _WIN32
-        directDeviceFrame = decodedPixelFormat == AV_PIX_FMT_D3D12 &&
-            Graphics::GetDevice()->GetBackendAPI() == BackendAPI::D3D12;
+        directDeviceFrame = FFHardwareContext::IsDirectD3D12Frame(ref);
 #endif
 
-        AVFrame *ref = NULL;
-        if (hardwareFrame && !directDeviceFrame)
+#ifdef _WIN32
+        FFHardwareContext::D3D12FrameInfo d3d12FrameInfo{};
+        const CodecError textureResult = directDeviceFrame
+            ? FFHardwareContext::GetD3D12FrameInfo(ref, &d3d12FrameInfo)
+            : CodecError::Success;
+        if (textureResult != CodecError::Success)
         {
-            ref = av_frame_alloc();
-            if (!ref)
-            {
-                return CodecError::OutOfMemory;
-            }
+            av_frame_free(&ref);
+            av_frame_unref(frame);
+            return RecoverDecoder(textureResult);
+        }
+#endif
 
-            if (type == PictureMemoryType::System)
+        if (!directDeviceFrame && HasNegativeVideoStride(ref))
+        {
+            int copyError = 0;
+            AVFrame *positiveStrideFrame = CopyVideoFrameWithPositiveStrides(ref, copyError);
+            if (!positiveStrideFrame)
             {
-				ret = av_hwframe_transfer_data(ref, frame, 0);
-            }
-            else if (type == PictureMemoryType::Device && hwaccelType == AV_HWDEVICE_TYPE_VIDEOTOOLBOX)
-            {
-                ret = av_hwframe_map(ref, frame, AV_HWFRAME_MAP_READ);
-            }
-            if (ret < 0)
-            {
-                CLOG_ERROR("Failed to map frame or download frame to system memory!");
+                char err[64] = {};
+                CLOG_ERROR("Failed to normalize negative video frame stride - {}", AVERR_STR(copyError));
                 av_frame_free(&ref);
                 av_frame_unref(frame);
-
-				if (device && ReopenDecoderAsSoftware() == CodecError::Success)
-				{
-					return CodecError::Again;
-				}
-                return CodecError::ExternalFailed;
+                return copyError == AVERROR(ENOMEM)
+                    ? CodecError::OutOfMemory
+                    : CodecError::ExternalFailed;
             }
-        }
-        else
-        {
-            ref = av_frame_clone(frame);
+
+            // Picture uses unsigned row strides, so materialize FFmpeg's inverted frame here.
+            av_frame_free(&ref);
+            ref = positiveStrideFrame;
         }
 
         const AVPixelFormat framePixelFormat = (AVPixelFormat)ref->format;
-        // Hardware downloads can expose a planar layout even when the device layout is P010/NV12.
-        enum AVPixelFormat pixelFormat = framePixelFormat;
-        if (directDeviceFrame)
-        {
-            pixelFormat = handle->sw_pix_fmt;
-            if (device && handle->pix_fmt != AV_PIX_FMT_YUV422P10)
-            {
-                switch (pixelFormat)
-                {
-                    case AV_PIX_FMT_YUV444P10:
-                    case AV_PIX_FMT_YUV422P10:
-                    case AV_PIX_FMT_YUV420P10:
-                        pixelFormat = AV_PIX_FMT_P010;
-                        break;
-
-                    case AV_PIX_FMT_YUV444P:
-                    case AV_PIX_FMT_YUV422P:
-                    case AV_PIX_FMT_YUV420P:
-                    case AV_PIX_FMT_YUVJ420P:
-                        pixelFormat = AV_PIX_FMT_NV12;
-                        break;
-
-                    default:
-                        break;
-                }
-            }
-            else
-            {
-                pixelFormat = handle->pix_fmt;
-            }
-        }
+        const AVPixelFormat pixelFormat = FFHardwareContext::GetFrameSoftwareFormat(ref);
         format = CAST(pixelFormat);
 
         const bool directFloat32Rgb =
@@ -2466,6 +2438,9 @@ CodecError FFCodec::GetPicture(Picture &picture)
 		if (format == Format::None && directFloat32Rgb)
 		{
 			picture = CopyFloat32RgbFrameToRgba32F(ref);
+#ifdef _WIN32
+			FFHardwareContext::ReleaseD3D12FrameInfo(&d3d12FrameInfo);
+#endif
             if (!picture)
             {
                 av_frame_unref(ref);
@@ -2484,14 +2459,17 @@ CodecError FFCodec::GetPicture(Picture &picture)
 		else if (format == Format::None)
 		{
 			picture = ScaleToSupportFormat(ref);
-			if (picture)
-			{
+	if (picture)
+		{
 				picture.SetColorSpace(colorSpace);
 				if (ref->color_range == AVCOL_RANGE_JPEG)
 				{
 					picture.SetFlags(PictureFlags::FullRange);
 				}
 			}
+#ifdef _WIN32
+			FFHardwareContext::ReleaseD3D12FrameInfo(&d3d12FrameInfo);
+#endif
 			av_frame_unref(ref);
 			av_frame_free(&ref);
 		}
@@ -2511,12 +2489,18 @@ CodecError FFCodec::GetPicture(Picture &picture)
 #	ifdef _WIN32
 			if (directDeviceFrame)
 			{
-				AVD3D12VAFrame *f = (AVD3D12VAFrame *) frame->data[0];
-				auto &[texture, index, syncCtx, flags] = *f;
 				picture.SetMemoryType(PictureMemoryType::Device);
-				picture[0] = (uint8_t *) texture;
-				picture[1] = (uint8_t *) syncCtx.fence;
-				picture[2] = (uint8_t *) syncCtx.fence_value;
+                const uint32_t textureCount = d3d12FrameInfo.textureCount;
+                for (uint32_t plane = 0; plane < textureCount; ++plane)
+                {
+                    picture[plane] = static_cast<uint8_t *>(d3d12FrameInfo.textures[plane]);
+                }
+                picture[textureCount] = static_cast<uint8_t *>(d3d12FrameInfo.fence);
+                picture[textureCount + 1] = reinterpret_cast<uint8_t *>(d3d12FrameInfo.fenceValue);
+                picture[FFHardwareContext::D3D12FrameInfo::kTextureFrameTagIndex] = reinterpret_cast<uint8_t *>(
+                    FFHardwareContext::D3D12FrameInfo::kTextureFrameTag);
+                picture[FFHardwareContext::D3D12FrameInfo::kTextureFramePlaneCountIndex] =
+                    reinterpret_cast<uint8_t *>(static_cast<uintptr_t>(textureCount));
 			}
 			else
 #	endif
@@ -2529,10 +2513,24 @@ CodecError FFCodec::GetPicture(Picture &picture)
 				picture[3] = (uint8_t *) ref->data[3];
 			}
 
-			picture.SetRelease([ref](void *) {
-				av_frame_unref(ref);
-				av_frame_free((AVFrame **) &ref);
-			});
+#ifdef _WIN32
+			if (directDeviceFrame && d3d12FrameInfo.lifetime)
+			{
+				auto frameInfo = d3d12FrameInfo;
+				picture.SetRelease([ref, frameInfo](void *) mutable {
+					FFHardwareContext::ReleaseD3D12FrameInfo(&frameInfo);
+					av_frame_unref(ref);
+					av_frame_free((AVFrame **) &ref);
+				});
+			}
+			else
+#endif
+			{
+				picture.SetRelease([ref](void *) {
+					av_frame_unref(ref);
+					av_frame_free((AVFrame **) &ref);
+				});
+			}
 		}
 
 		picture.SetSampleAspectRatio(ResolveSampleAspectRatio(frame, handle, sampleAspectRatio));
@@ -3450,309 +3448,45 @@ void *FFCodec::GetProperty(PropertyType type) const
 	}
 }
 
-AVHWDeviceType GetDeviceType(const std::string &name)
+
+CodecError FFCodec::RecoverDecoder(CodecError error)
 {
-    if (name.find("qsv") != std::string::npos)
+    if (hardware.stage == FFHardwareContext::DecoderStage::Failed)
     {
-        return AV_HWDEVICE_TYPE_QSV;
+        error = hardware.error;
     }
-    if (name.find("cuvid") != std::string::npos || name.find("nvdec") != std::string::npos)
+    if (error == CodecError::OutOfMemory ||
+        !FFHardwareContext::CanFallbackDecoder(&hardware) ||
+        !decoderStream || !handle || handle->codec_type != AVMEDIA_TYPE_VIDEO)
     {
-        return AV_HWDEVICE_TYPE_CUDA;
+        return error;
     }
-
-    return AV_HWDEVICE_TYPE_NONE;
-}
-
-static std::list<const char *> QueryDecoderPriorities(const AVCodecID id)
-{
-    switch (id)
+    av_frame_unref(frame);
+    const CodecError result = FFHardwareContext::OpenNextDecoder(&hardware, &handle);
+    if (result == CodecError::Success)
     {
-    case AV_CODEC_ID_H264:
-        return {
-            "h264_cuvid",
-            "h264_qsv",
-        };
-
-    case AV_CODEC_ID_HEVC:
-        return {
-            "hevc_qsv",
-            "hevc_cuvid",
-        };
-
-    case AV_CODEC_ID_AV1:
-        return {
-            "av1_qsv",
-            "libdav1d",
-            "av1_nvdec",
-        };
-
-    case AV_CODEC_ID_MJPEG:
-        return {
-            "mjpeg_nvdec",
-            "mjpeg_qsv",
-        };
-
-    case AV_CODEC_ID_MPEG4:
-        return {
-            "mpeg4_nvdec"
-        };
-
-    case AV_CODEC_ID_MPEG1VIDEO:
-        return {
-            "mpeg1_nvdec"
-        };
-
-    case AV_CODEC_ID_MPEG2VIDEO:
-        return {
-            "mpeg2_nvdec",
-            "mpeg2_qsv",
-        };
-
-    case AV_CODEC_ID_VC1:
-        return {
-            "vc1_nvdec"
-        };
-
-    case AV_CODEC_ID_WMV3:
-        return {
-            "wmv3_nvdec"
-        };
-
-    case AV_CODEC_ID_VP8:
-        return {
-            "vp8_nvdec"
-        };
-
-    case AV_CODEC_ID_VP9:
-        return {
-            "vp9_nvdec",
-            "vp9_qsv",
-        };
-
-    default:
-        return {};
+        UpdateDecoderOutput();
+        return CodecError::Again;
     }
-}
-
-static AVHWDeviceType QueryDecoderHWAccelType()
-{
-    AVHWDeviceType type = AV_HWDEVICE_TYPE_NONE;
-
-    static std::list<const char *> priorities = {
-#ifdef __APPLE__
-        "videotoolbox",
-#endif
-        "d3d12va",
-    };
-
-    for (auto &p : priorities)
-    {
-        type = av_hwdevice_find_type_by_name(p);
-        if (type != AV_HWDEVICE_TYPE_NONE)
-        {
-            break;
-        }
-    }
-
-    return type;
-}
-
-CodecError FFCodec::CreateHardwareAccelerateDevice(const AVCodec *codec)
-{
-    hwaccelType = QueryDecoderHWAccelType();
-    for (int i = 0; ; i++)
-    {
-        const AVCodecHWConfig *config = avcodec_get_hw_config(codec, i);
-        if (!config)
-        {
-            break;
-        }
-        if (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX && config->device_type == hwaccelType)
-        {
-#ifdef _WIN32
-            if (hwaccelType == AV_HWDEVICE_TYPE_D3D12VA && Graphics::GetDevice()->GetBackendAPI() == BackendAPI::D3D12)
-            {
-				device = av_hwdevice_ctx_alloc((AVHWDeviceType)hwaccelType);
-                if (!device)
-                {
-                    return CodecError::OutOfMemory;
-                }
-
-                AVHWDeviceContext *deviceContext  = (AVHWDeviceContext *)device->data;
-                AVD3D12VADeviceContext *d3d12vaContext = (AVD3D12VADeviceContext *)deviceContext->hwctx;
-
-                d3d12vaContext->device = (ID3D12Device *)Graphics::GetDevice()->GetBackendHandle();
-                d3d12vaContext->device->AddRef();
-                av_hwdevice_ctx_init(device);
-
-                type = PictureMemoryType::Device;
-            }
-            else
-#endif
-            if (av_hwdevice_ctx_create(&device, (AVHWDeviceType)hwaccelType, NULL, NULL, 0) < 0)
-            {
-                CLOG_ERROR("Failed to create specified HW device.");
-                return CodecError::NotImplement;
-            }
-#ifdef __APPLE__
-            if (hwaccelType == AV_HWDEVICE_TYPE_VIDEOTOOLBOX && Graphics::GetDevice()->GetBackendAPI() == BackendAPI::Metal)
-            {
-                type = PictureMemoryType::Device;
-            }
-#endif
-            break;
-        }
-    }
-
-    return CodecError::Success;
-}
-
-CodecError FFCodec::ReopenDecoderAsSoftware()
-{
-	if (hardwareFallbackAttempted || !decoderStream || !handle || handle->codec_type != AVMEDIA_TYPE_VIDEO)
-	{
-		return CodecError::ExternalFailed;
-	}
-
-	hardwareFallbackAttempted = true;
-	CLOG_WARN("Hardware decoding failed; reopening decoder in software.");
-
-	if (handle)
-	{
-		if (handle->extradata)
-		{
-			av_freep(&handle->extradata);
-		}
-		avcodec_free_context(&handle);
-	}
-	if (device)
-	{
-		av_buffer_unref(&device);
-	}
-	if (frame)
-	{
-		av_frame_unref(frame);
-	}
-
-	type = PictureMemoryType::System;
-	format = Format::None;
-	hwaccelType = AV_HWDEVICE_TYPE_NONE;
-	colorSpace = ColorSpace::BT709;
-	transferCharacteristic = ColorTransferCharacteristic::Unspecified;
-	preference = DecodingPreference::Software;
-
-	return InitializeDecoder(decoderCodecId, decoderStream);
-}
-
-static bool RequiresSoftwareDecoding(AVCodecID codecId, int profile)
-{
-    if (codecId == AV_CODEC_ID_HEVC)
-    {
-        return profile == AV_PROFILE_HEVC_REXT;
-    }
-    if (codecId != AV_CODEC_ID_H264)
-    {
-        return false;
-    }
-
-    switch (profile)
-    {
-        case AV_PROFILE_H264_HIGH_10:
-        case AV_PROFILE_H264_HIGH_10_INTRA:
-        case AV_PROFILE_H264_HIGH_422:
-        case AV_PROFILE_H264_HIGH_422_INTRA:
-        case AV_PROFILE_H264_HIGH_444:
-        case AV_PROFILE_H264_HIGH_444_PREDICTIVE:
-        case AV_PROFILE_H264_HIGH_444_INTRA:
-        case AV_PROFILE_H264_CAVLC_444:
-            return true;
-
-        default:
-            return false;
-    }
+    return result;
 }
 
 CodecError FFCodec::InitializeDecoder(int _codecId, const AVStream *stream)
 {
-    AVCodecID codecId = (AVCodecID)_codecId;
-	decoderCodecId = _codecId;
-	decoderStream = stream;
-    const AVCodec *codec = avcodec_find_decoder(codecId);
-
-	if (codecId == AV_CODEC_ID_PNG)
-	{
-		codec = avcodec_find_decoder_by_name("png");
-	}
-    if (!codec)
+    decoderStream = stream;
     {
-        return CodecError::NotImplement;
         std::lock_guard lock{ decodedAudioFormatMutex };
         decodedAudioFormat = {};
     }
-
-    CodecError error = {};
-    const bool requiresSoftwareDecoding = stream &&
-        stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
-        RequiresSoftwareDecoding(codecId, stream->codecpar->profile);
-    if (preference != DecodingPreference::Software && stream && !requiresSoftwareDecoding)
-	{
-        error = CreateHardwareAccelerateDevice(codec);
-        if (error != CodecError::Success)
-        {
-			return error;
-        }
-
-        if (!device && stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
-		{
-			hwaccelType = AV_HWDEVICE_TYPE_NONE;
-            auto priorities = QueryDecoderPriorities(codecId);
-            for (auto p : priorities)
-            {
-                const AVCodec *externalCodec = avcodec_find_decoder_by_name(p);
-                if (externalCodec)
-				{
-					AVHWDeviceType type = GetDeviceType(p);
-					if (type != AV_HWDEVICE_TYPE_NONE)
-                    {
-						if (av_hwdevice_ctx_create(&device, type, "auto", NULL, 0) < 0)
-                        {
-                            CLOG_ERROR("Cannot open the hardware device");
-                            continue;
-                        }
-                    }
-                    codec = externalCodec;
-                    break;
-                }
-            }
-        }
-    }
-
-    handle = avcodec_alloc_context3(codec);
-    if (!handle)
+    const CodecError result = FFHardwareContext::OpenDecoder(
+        &hardware, &handle, _codecId, stream, preference == DecodingPreference::Software);
+    if (result != CodecError::Success)
     {
-        CLOG_ERROR("Failed to allocate decode context!");
-        return CodecError::OutOfMemory;
-    }
-
-    if (device)
-    {
-        handle->hw_device_ctx = av_buffer_ref(device);
+        return result;
     }
 
     if (stream)
     {
-        if (stream->codecpar->extradata_size)
-        {
-            handle->extradata = (uint8_t *) av_mallocz(stream->codecpar->extradata_size + AV_INPUT_BUFFER_PADDING_SIZE);
-            if (!handle->extradata)
-            {
-                CLOG_ERROR("Failed to allocate extra data!");
-                return CodecError::OutOfMemory;
-            }
-            memcpy(handle->extradata, stream->codecpar->extradata, stream->codecpar->extradata_size);
-            handle->extradata_size = stream->codecpar->extradata_size;
-        }
 
         const AVPacketSideData *packageSideData = av_packet_side_data_get(
             stream->codecpar->coded_side_data,
@@ -3779,34 +3513,18 @@ CodecError FFCodec::InitializeDecoder(int _codecId, const AVStream *stream)
 			}
         }
 
-        int ret = avcodec_parameters_to_context(handle, stream->codecpar);
-        if (ret < 0)
-        {
-            CLOG_ERROR("FFCodec::Failed to fill AVCodecContext parameters");
-        }
-
         sampleAspectRatio = ToRational(stream->codecpar->sample_aspect_ratio);
-        handle->pkt_timebase = stream->time_base;
     }
 
-    AVDictionary **opts = (AVDictionary**)av_calloc(1, sizeof(*opts));
-	av_dict_set(opts, "threads", device ? "1" : "16", 0);
-
-	//handle->skip_frame = AVDISCARD_NONKEY;
-    handle->hwaccel_flags         |= AV_HWACCEL_FLAG_ALLOW_PROFILE_MISMATCH;
-    handle->strict_std_compliance |= FF_COMPLIANCE_EXPERIMENTAL;
-    if (avcodec_open2(handle, codec, opts) < 0)
-    {
-        CLOG_ERROR("FFCodec::Failed to open AVCodecContext");
-		av_dict_free(opts);
-		return CodecError::ExternalFailed;
-    }
-
-    av_dict_free(opts);
-
-	colorSpace = ColorSpaceConverter(handle->colorspace);
-
+    UpdateDecoderOutput();
     return CodecError::Success;
+}
+
+void FFCodec::UpdateDecoderOutput()
+{
+    type = FFHardwareContext::UsesDirectDeviceMemory(&hardware)
+        ? PictureMemoryType::Device : PictureMemoryType::System;
+    format = Format::None;
 }
 
 CodecError FFCodec::OpenDecoder(CodecInfo &info)

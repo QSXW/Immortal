@@ -104,6 +104,12 @@ set(VIDEO_CODEC_FILES
     DAV1DCodec.h
     FFCodec.cpp
     FFCodec.h
+    FFHardwareContext.cpp
+    FFHardwareContext.h
+    FFHardwareContextInternal.h
+    FFD3D12Interop.cpp
+    FFCudaInterop.cpp
+    FFQsvInterop.cpp
     HEVC.cpp
     HEVC.h
     Video.h)
@@ -168,6 +174,17 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         ImmortalGraphics
     PRIVATE
         ExternalVision)
+
+# FFCodec.h includes the public FFHardwareContext interface.  FFmpeg's
+# headers therefore have to be visible to targets that consume ImmortalVision,
+# not only to the Vision library's own sources.
+if (TARGET FFmpeg)
+    target_link_libraries(${PROJECT_NAME} PUBLIC FFmpeg)
+endif()
+
+if (TARGET NVCodecHeaders)
+    target_link_libraries(${PROJECT_NAME} PRIVATE NVCodecHeaders)
+endif()
 
 target_include_directories(${PROJECT_NAME} PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
