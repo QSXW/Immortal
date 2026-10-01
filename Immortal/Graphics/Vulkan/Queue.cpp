@@ -123,6 +123,8 @@ void Queue::Signal(SuperGPUEvent *_pEvent)
 
 void Queue::Submit(SuperCommandBuffer **_ppCommandBuffer, size_t count, SuperGPUEvent **_ppSignalEvents, uint32_t eventCount, SuperSwapchain *_swapchain)
 {
+	std::unique_lock<std::recursive_mutex> lock{ mutex };
+
 	LightArray<VkCommandBuffer> commandBuffers;
 	commandBuffers.resize(count);
 
@@ -173,7 +175,6 @@ void Queue::Submit(SuperCommandBuffer **_ppCommandBuffer, size_t count, SuperGPU
         .pSignalSemaphores    = signalSemaphores.data()
     };
 
-    std::unique_lock lock{mutex};
 	Check(queue->Submit(1, &submitInfo, VK_NULL_HANDLE));
 
     waitSemaphores.resize(0);
@@ -182,6 +183,8 @@ void Queue::Submit(SuperCommandBuffer **_ppCommandBuffer, size_t count, SuperGPU
 
 void Queue::Present(SuperSwapchain *_swapchain, SuperGPUEvent **_ppSignalEvents, uint32_t eventCount)
 {
+	std::unique_lock<std::recursive_mutex> lock{mutex};
+
 	Swapchain *swapchain = InterpretAs<Swapchain>(_swapchain);
 
     uint32_t bufferIndex = swapchain->GetCurrentBufferIndex();
@@ -199,7 +202,6 @@ void Queue::Present(SuperSwapchain *_swapchain, SuperGPUEvent **_ppSignalEvents,
         .pResults           = nullptr,
     };
 
-    std::unique_lock lock{mutex};
 	VkResult result = queue->Present(&presentInfo);
 	if (result != VK_ERROR_OUT_OF_DATE_KHR && result != VK_SUBOPTIMAL_KHR)
 	{
