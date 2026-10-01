@@ -261,28 +261,50 @@ public:
 	    size{},
 	    thread{},
 	    exited{false}
-    {
+	{
 		thread = std::move(std::thread{[=, this]() {
             while (true)
             {
-				size.wait(0);
 				if (exited.load(std::memory_order_acquire))
 				{
 					break;
 				}
-     //           if (size == 0xffffffff)
-     //           {
-					//break;
-     //           }
+
 				Task task{};
-                if (tasks.try_dequeue(task))
-                {
-					task();
-                }
-                else
-                {
-					size = 0;
-                }
+				if (!tasks.try_dequeue(task))
+				{
+					// `size` is a binary work-available flag, not a task
+					// count. Recheck the queue after clearing it so a producer
+					// cannot race this store and lose the worker wakeup.
+					size.store(0, std::memory_order_release);
+					if (exited.load(std::memory_order_acquire))
+					{
+						break;
+					}
+					if (!tasks.empty())
+					{
+						size.store(1, std::memory_order_release);
+						continue;
+					}
+					size.wait(0, std::memory_order_acquire);
+					continue;
+				}
+
+				if (task)
+				{
+					// A malformed media/font task must not terminate the sole
+					// worker.  A dead worker leaves pending slots permanently
+					// occupied and makes the timeline look frozen.
+					try
+					{
+						task();
+					}
+					catch (...)
+					{
+						// The task owns its future/error reporting.  Keep the
+						// worker alive so later work can still drain.
+					}
+				}
             }
 		}});
     }
@@ -302,10 +324,12 @@ public:
 			return future;
 		}
 		{
-			Task t = [=]() -> void { (*wrapper)(); };
+            Task t = [=]() -> void { (*wrapper)(); };
             if (tasks.enqueue(std::move(t)))
             {
-				size++;
+				// Publish work only after it is visible in the queue. A
+				// binary flag avoids stale counts and overflow after long runs.
+				size.store(1, std::memory_order_release);
 				size.notify_one();
             }
 		}
@@ -319,16 +343,18 @@ public:
 
     void RemoveTasks()
     {
-		size = 0;
 		ConcurrentQueue<Task> empty;
 		tasks.swap(empty);
-    }
+		size.store(tasks.empty() ? 0u : 1u, std::memory_order_release);
+		size.notify_one();
+	}
 
 	void Stop()
 	{
 		exited.store(true, std::memory_order_release);
 		RemoveTasks();
-		size = 0xffffffff;
+		// Wake a worker blocked in atomic_wait so it can observe `exited`.
+		size.store(1, std::memory_order_release);
 		size.notify_one();
 		Join();
 	}
@@ -362,24 +388,57 @@ public:
 
     void RemoveTasks();
 
+    // Prevent new work from being accepted while allowing already queued work
+    // to drain. The worker is stopped by the destructor after Join().
+    void StopAccepting();
+
+    template <class T>
+    bool TryEnqueue(T task)
+    {
+        auto wrapper = std::make_shared<std::packaged_task<decltype(task())()>>(std::move(task));
+        {
+            std::unique_lock<std::mutex> lock{ mutex };
+            if (!accepting || stopping)
+            {
+                return false;
+            }
+            taskRef++;
+            tasked.store(true, std::memory_order_release);
+            tasks.emplace([wrapper]() -> void {
+                (*wrapper)();
+            });
+        }
+
+        condition.notify_one();
+        return true;
+    }
+
     const std::atomic<uint32_t> &TaskSize() const;
 
 public:
     template <class T>
     auto Enqueue(T task)->std::future<decltype(task())>
     {
-		tasked = true;
-		taskRef++;
         auto wrapper = std::make_shared<std::packaged_task<decltype(task())()>>(std::move(task));
+        auto future = wrapper->get_future();
         {
             std::unique_lock<std::mutex> lock{ mutex };
+            // A rejected packaged task produces a broken promise. Callers
+            // that only wait on the future still unblock, while no work can
+            // enter a pool after its owner has begun shutdown.
+            if (!accepting || stopping)
+            {
+                return future;
+            }
+            taskRef++;
+			tasked.store(true, std::memory_order_release);
             tasks.emplace([=]() -> void {
                 (*wrapper)();
             });
         }
 
         condition.notify_one();
-        return wrapper->get_future();
+        return future;
     }
 
     void SetDebugDescription(uint32_t index, const std::string &description)
