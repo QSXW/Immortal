@@ -2008,7 +2008,11 @@ void VideoPlayerContext::Playback()
 void VideoPlayerContext::ReadThreadPlayback()
 {
 	const int maxVideoPackets = std::max(MIN_FRAMES * 4, kCacheSize * 8);
-	const int maxAudioPackets = std::max(MIN_FRAMES * 4, kCacheSize * 8);
+	// TrueHD in Blu-ray transport streams can exceed 1,000 packets per second.
+	// A 100-packet queue only buffers a few display frames and repeatedly stalls
+	// demuxing before the next video packet arrives. The byte limit below still
+	// bounds memory for codecs that use larger packets.
+	const int maxAudioPackets = std::max(MIN_FRAMES * 64, kCacheSize * 64);
 	const int maxSubtitlePackets = std::max(8, kCacheSize * 4);
 
 	playbackReadThreadActive.store(true, std::memory_order_release);

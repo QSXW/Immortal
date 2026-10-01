@@ -1058,37 +1058,41 @@ CodecError FFFormat::Read(CodedFrame *pCodedFrame)
 		return CodecError::OutOfMemory;
     }
 
-    int ret = av_read_frame(handle, packet);
-    if (ret < 0)
+    int ret = 0;
+    for (;;)
     {
-        av_packet_free(&packet);
-        if (ret == AVERROR_EOF)
+        ret = av_read_frame(handle, packet);
+        if (ret < 0)
         {
-			*pCodedFrame = {(AVPacket *)nullptr};
-			return CodecError::EndOfFile;
+            av_packet_free(&packet);
+            if (ret == AVERROR_EOF)
+            {
+				*pCodedFrame = {(AVPacket *)nullptr};
+				return CodecError::EndOfFile;
+            }
+			if (ret == AVERROR(EAGAIN) || ret == AVERROR(EINTR))
+			{
+				return CodecError::Again;
+			}
+			CLOG_ERROR("Failed to read frame: {}", AVERR_STR(ret));
+            return CodecError::ExternalFailed;
         }
-		if (ret == AVERROR(EAGAIN) || ret == AVERROR(EINTR))
-		{
-			return CodecError::Again;
-		}
-		CLOG_ERROR("Failed to read frame: {}", AVERR_STR(ret));
-        return CodecError::ExternalFailed;
-    }
 
-  //  if (!(packet->flags & AV_PKT_FLAG_KEY))
-  //  {
-		//av_packet_free(&packet);
-		//return CodecError::Again;
-  //  }
+		auto index = packet->stream_index;
+        if (index == streamIndex[(int)MediaType::Video] ||
+            index == streamIndex[(int)MediaType::Audio] ||
+	        index == streamIndex[(int)MediaType::Subtitle])
+        {
+            break;
+        }
+
+        // Multi-track transport streams can contain hundreds of packets per
+        // second from unselected audio and subtitle tracks. Skip them here so
+        // the playback loop only backs off for a real I/O EAGAIN.
+        av_packet_unref(packet);
+    }
 
 	auto index = packet->stream_index;
-    if (index != streamIndex[(int)MediaType::Video] &&
-        index != streamIndex[(int)MediaType::Audio] &&
-	    index != streamIndex[(int)MediaType::Subtitle])
-    {
-		av_packet_free(&packet);
-        return CodecError::Again;
-    }
 
 	auto stream = handle->streams[index];
 
