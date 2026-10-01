@@ -228,7 +228,8 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 
 void Shader::Construct()
 {
-	SPRIVReflector::Reflect(spirv.data(), spirv.size(), descriptorSetLayoutBindings, pushConstantRanges);
+	ThrowIf(!SPRIVReflector::Reflect(spirv.data(), spirv.size(), descriptorSetLayoutBindings, pushConstantRanges, stage, &entryPoint),
+		"SPIR-V has no unique matching shader entry point");
 
     if (!identifierSize)
     {

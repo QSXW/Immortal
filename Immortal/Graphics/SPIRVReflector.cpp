@@ -31,12 +31,53 @@ static inline VkDescriptorSetLayoutBinding GetDescriptorSetLayout(spirv_cross::C
 	return binding;
 }
 
-bool SPRIVReflector::Reflect(const void *spriv, size_t size, std::vector<VkDescriptorSetLayoutBinding> &descriptorSetLayoutBindings, std::vector<VkPushConstantRange> &pushConstantRanges)
+static VkShaderStageFlagBits GetShaderStage(spv::ExecutionModel model)
+{
+	switch (model)
+	{
+		case spv::ExecutionModelVertex:                 return VK_SHADER_STAGE_VERTEX_BIT;
+		case spv::ExecutionModelTessellationControl:    return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+		case spv::ExecutionModelTessellationEvaluation: return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+		case spv::ExecutionModelGeometry:               return VK_SHADER_STAGE_GEOMETRY_BIT;
+		case spv::ExecutionModelFragment:               return VK_SHADER_STAGE_FRAGMENT_BIT;
+		case spv::ExecutionModelGLCompute:              return VK_SHADER_STAGE_COMPUTE_BIT;
+		case spv::ExecutionModelMeshNV:
+		case spv::ExecutionModelMeshEXT:                return VK_SHADER_STAGE_MESH_BIT_EXT;
+		default:                                      return VK_SHADER_STAGE_ALL;
+	}
+}
+
+bool SPRIVReflector::Reflect(const void *spriv, size_t size, std::vector<VkDescriptorSetLayoutBinding> &descriptorSetLayoutBindings, std::vector<VkPushConstantRange> &pushConstantRanges, VkShaderStageFlagBits stage, std::string *entryPoint)
 {
 	URef<spirv_cross::CompilerGLSL> glsl{ new spirv_cross::CompilerGLSL{ (const uint32_t *) spriv, size / sizeof(uint32_t) } };
 	if (!glsl)
 	{
 		return false;
+	}
+
+	if (entryPoint)
+	{
+		const auto entries = glsl->get_entry_points_and_stages();
+		const spirv_cross::EntryPoint *selected = nullptr;
+		for (const auto &entry : entries)
+		{
+			if (GetShaderStage(entry.execution_model) != stage ||
+				(!entryPoint->empty() && entry.name != *entryPoint))
+			{
+				continue;
+			}
+			if (selected)
+			{
+				return false;
+			}
+			selected = &entry;
+		}
+		if (!selected)
+		{
+			return false;
+		}
+		glsl->set_entry_point(selected->name, selected->execution_model);
+		*entryPoint = selected->name;
 	}
 
 	URef<spirv_cross::ShaderResources> spirvResources{ new spirv_cross::ShaderResources{ glsl->get_shader_resources() } };
