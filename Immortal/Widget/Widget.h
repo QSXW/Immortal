@@ -1383,7 +1383,8 @@ class WCollapsingHeader
 public:
     using WidgetType = WCollapsingHeader;
 	WIDGET_PROPERTY_TEXT
-    WIDGET_SET_PROPERTY(Flags,               flags,               int,      0         )
+	WIDGET_SET_PROPERTY(HeaderIcon,         headerIcon,         String)
+	WIDGET_SET_PROPERTY(Flags,               flags,               int,      0         )
 	WIDGET_SET_PROPERTY(Expanded,            expanded,            bool,     true      )
 	WIDGET_SET_PROPERTY(BodyHeigth,          bodyHeigth,          float,    0         )
 	WIDGET_SET_PROPERTY(Margin,              margin,              float,    6.0f      )
