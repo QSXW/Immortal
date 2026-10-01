@@ -655,28 +655,41 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter _filter)
 		return;
     }
 
-    const auto &[width, height, depth] = texture->GetExtent();
-    VkImageSubresourceRange imageSubresourceRange = {
-        .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-        .baseMipLevel   = 0,
-        .levelCount     = texture->GetMipLevels(),
+	const auto &[width, height, depth] = texture->GetExtent();
+	const VkImageLayout originalLayout = GetTrackedImageLayout(texture);
+	const VkImageLayout finalLayout = originalLayout == VK_IMAGE_LAYOUT_UNDEFINED
+		? ((texture->GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT) ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+		: originalLayout;
+	const VkAccessFlags originalAccess = originalLayout == VK_IMAGE_LAYOUT_GENERAL
+		? VkAccessFlags(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
+		: originalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+			? VK_ACCESS_SHADER_READ_BIT
+			: originalLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+				? VK_ACCESS_TRANSFER_READ_BIT
+				: originalLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+					? VK_ACCESS_TRANSFER_WRITE_BIT
+					: 0;
+	VkImageSubresourceRange sourceRange = {
+	    .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+	    .baseMipLevel   = 0,
+	    .levelCount     = 1,
 	    .baseArrayLayer = 0,
-        .layerCount     = texture->GetArrayLayers()
-    };
+	    .layerCount     = texture->GetArrayLayers()
+	};
 
-    ImageBarrier barrier{
+    ImageBarrier sourceBarrier{
         *texture,
-		imageSubresourceRange,
-		texture->GetLayout(),
+		sourceRange,
+		originalLayout,
 	    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-	    0,
+	    originalAccess,
 		VK_ACCESS_TRANSFER_READ_BIT
-    };
+	};
 
     PipelineImageBarrier(
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        &barrier
+		VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+		VK_PIPELINE_STAGE_TRANSFER_BIT,
+        &sourceBarrier
     );
 
     for (uint32_t i = 1; i < mipLevels; i++)
@@ -710,7 +723,7 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter _filter)
             }}
         };
 
-        VkImageSubresourceRange imageSubresourceRange = {
+        VkImageSubresourceRange destinationRange = {
             .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
             .baseMipLevel   = i,
             .levelCount     = 1,
@@ -718,19 +731,19 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter _filter)
             .layerCount     = texture->GetArrayLayers()
         };
 
-        ImageBarrier barrier{
+        ImageBarrier destinationBarrier{
             *texture,
-		    imageSubresourceRange,
-            VK_IMAGE_LAYOUT_UNDEFINED,
+		    destinationRange,
+            originalLayout,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            0,
+            originalAccess,
             VK_ACCESS_TRANSFER_WRITE_BIT
         };
 
         PipelineImageBarrier(
+		    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-            &barrier
+		    &destinationBarrier
         );
 
         BlitImage(
@@ -743,14 +756,14 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter _filter)
 		    filter
         );
 
-        barrier.Swap();
-		barrier.To(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        barrier.To(VK_ACCESS_TRANSFER_READ_BIT);
+        destinationBarrier.Swap();
+		destinationBarrier.To(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        destinationBarrier.To(VK_ACCESS_TRANSFER_READ_BIT);
 
         PipelineImageBarrier(
             VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
-            &barrier
+            &destinationBarrier
         );
     }
 
@@ -766,17 +779,23 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter _filter)
         ImageBarrier barrier{
             *texture,
 		    imageSubresourceRange,
-	        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-	        texture->GetLayout(),
-	        VK_ACCESS_TRANSFER_READ_BIT,
-            0
+		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		finalLayout,
+		VK_ACCESS_TRANSFER_READ_BIT,
+	        finalLayout == VK_IMAGE_LAYOUT_GENERAL
+			? VkAccessFlags(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
+			: finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+				? VK_ACCESS_SHADER_READ_BIT
+				: 0
         };
 
         PipelineImageBarrier(
             VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-            &barrier
-        );
+			VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+			&barrier
+		);
+
+	SetTrackedImageLayout(texture, finalLayout);
     }
 }
 
