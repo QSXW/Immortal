@@ -28,13 +28,6 @@ else()
     set(DLL_SUFFIX ".dll")
 endif()
 
-set(VCPKG_ROOT $ENV{VCPKG_ROOT})
-if (VCPKG_ROOT)
-    set(VCPKG_CMAKE_PATH ${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake)
-    include(${VCPKG_CMAKE_PATH})
-    message(STATUS "Detected vcpkg - ${VCPKG_CMAKE_PATH}")
-endif()
-
 include(CheckIncludeFileCXX)
 
 function(process_libraries LIBRARIES OUTPUT_VAR)
