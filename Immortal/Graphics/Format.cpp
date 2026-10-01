@@ -158,6 +158,13 @@ static inline FormatElement FormatElementTable[] = {
     { Format::Y210,                VK_FORMAT_R16G16B16A16_UNORM,            DXF(DXGI_FORMAT_R16G16B16A16_UNORM ), MTLF(MTL::PixelFormatRGBA16Unorm          ), GL_FORMAT_RGB16,               FS_C(uint64_t, 1)  },
     { Format::Y216,                VK_FORMAT_R16G16B16A16_UNORM,            DXF(DXGI_FORMAT_R16G16B16A16_UNORM ), MTLF(MTL::PixelFormatRGBA816norm          ), GL_FORMAT_RGB16,               FS_C(uint64_t, 1)  },
     { Format::YUVA420P,            VK_FORMAT_UNDEFINED,                     DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint8_t,  1)  },
+    { Format::NV16,                VK_FORMAT_UNDEFINED,                     DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint8_t,  1)  },
+    { Format::NV24,                VK_FORMAT_UNDEFINED,                     DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint8_t,  1)  },
+    { Format::P410,                VK_FORMAT_UNDEFINED,                     DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint16_t, 1)  },
+    { Format::P412,                VK_FORMAT_UNDEFINED,                     DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint16_t, 1)  },
+    { Format::P416,                VK_FORMAT_UNDEFINED,                     DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint16_t, 1)  },
+    { Format::YUV444P10MSB,         VK_FORMAT_G16_B16_R16_3PLANE_444_UNORM,  DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint16_t, 1)  },
+    { Format::YUV444P12MSB,         VK_FORMAT_G16_B16_R16_3PLANE_444_UNORM,  DXF(DXGI_FORMAT_UNKNOWN            ), MTLF(MTL::PixelFormatInvalid              ), GL_FORMAT_INVALID,             FS_C(uint16_t, 1)  },
 };
 
 static const FormatElement &GetFormatElement(const Format &format)
@@ -324,6 +331,8 @@ const char *Format::GetString() const
     FORMAT_STR_CASE(YUV420P16);
     FORMAT_STR_CASE(YUV422P16);
     FORMAT_STR_CASE(YUV444P16);
+    FORMAT_STR_CASE(YUV444P10MSB);
+    FORMAT_STR_CASE(YUV444P12MSB);
     FORMAT_STR_CASE(NV12);
     FORMAT_STR_CASE(P010);
     FORMAT_STR_CASE(P012);
@@ -334,6 +343,11 @@ const char *Format::GetString() const
     FORMAT_STR_CASE(Y210);
     FORMAT_STR_CASE(Y216);
     FORMAT_STR_CASE(YUVA420P);
+    FORMAT_STR_CASE(NV16);
+    FORMAT_STR_CASE(NV24);
+    FORMAT_STR_CASE(P410);
+    FORMAT_STR_CASE(P412);
+    FORMAT_STR_CASE(P416);
     default:
         return "Unknown";
     }

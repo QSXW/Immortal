@@ -22,6 +22,8 @@ struct SamplingFactor
         {
         case Format::YUV444P:
         case Format::YUV444P10:
+        case Format::YUV444P10MSB:
+        case Format::YUV444P12MSB:
             x = 0;
             y = 0;
             break;
@@ -56,7 +58,9 @@ static inline void GetSamplingFactor(Format::ValueType format, SamplingFactor *f
 	{
 		case Format::YUV444P:
 		case Format::YUV444P10:
+		case Format::YUV444P10MSB:
 		case Format::YUV444P12:
+		case Format::YUV444P12MSB:
 		case Format::YUV444P16:
 			factors[0] = {};
 			factors[1] = {};
@@ -69,11 +73,18 @@ static inline void GetSamplingFactor(Format::ValueType format, SamplingFactor *f
 		case Format::YUV422P16:
 		case Format::P210:
 		case Format::P212:
-		case Format::P216:
-			factors[0] = {};
-			factors[1] = { 1, 0 };
-			factors[2] = { 1, 0 };
-			break;
+        case Format::P216:
+        case Format::NV16:
+            factors[0] = {};
+            factors[1] = { 1, 0 };
+            factors[2] = { 1, 0 };
+            break;
+
+        case Format::NV24:
+            factors[0] = {};
+            factors[1] = {};
+            factors[2] = {};
+            break;
 
 		case Format::YUV420P:
 		case Format::YUVA420P:
@@ -88,6 +99,14 @@ static inline void GetSamplingFactor(Format::ValueType format, SamplingFactor *f
 			factors[1] = { 1, 1 };
 			factors[2] = { 1, 1 };
 			factors[3] = {};
+			break;
+
+		case Format::P410:
+		case Format::P412:
+		case Format::P416:
+			factors[0] = {};
+			factors[1] = {};
+			factors[2] = {};
 			break;
 		case Format::Y210:
 		case Format::Y216:
