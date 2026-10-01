@@ -352,6 +352,10 @@ void CommandBuffer::SetDescriptorSet(SuperDescriptorSet *_descriptorSet)
 			if (unorderedAccess)
 			{
 				texture->WaitLockRelease();
+				if (texture->GetState() == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+				{
+					MemoryBarrier(texture);
+				}
 			}
 
 			SetImageLayout(
@@ -924,8 +928,11 @@ void CommandBuffer::MemoryBarrier(SuperTexture *_texture)
 	// from `Base` may still hold the previous frame's value (or
 	// uninitialized memory on a freshly created texture), which manifests
 	// as the green-screen / old-frame flicker users see during playback.
-	Barrier<BarrierType::UAV> barrier{ *texture };
-	commandList.ResourceBarrier(&barrier);
+	if (texture->GetState() == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+	{
+		Barrier<BarrierType::UAV> barrier{ *texture };
+		commandList.ResourceBarrier(&barrier);
+	}
 }
 
 void CommandBuffer::DispatchMeshTasks(uint32_t nGroupX, uint32_t nGroupY, uint32_t nGroupZ)
