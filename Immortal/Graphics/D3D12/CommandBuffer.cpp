@@ -625,21 +625,53 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter filter)
 	SuperCommandBuffer::BeginEvent(name);
 
 	descriptorSets.reserve(descriptorSets.size() + mipLevels);
-	const D3D12_RESOURCE_STATES previousState = SanitizeResourceStateForCommandList(texture->GetState(), commandListType);
-	if (previousState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+	uint32_t sourceDescriptorIndex = 0;
+	if (!pipeline->GetDescriptorIndex(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, &sourceDescriptorIndex))
 	{
-		Barrier<BarrierType::Transition> barrier{ *texture, previousState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS };
+		EndEvent();
+		return;
+	}
+	const D3D12_RESOURCE_STATES previousState = SanitizeResourceStateForCommandList(texture->GetState(), commandListType);
+	if (previousState != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+	{
+		Barrier<BarrierType::Transition> barrier{ *texture, previousState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE };
 		commandList.ResourceBarrier(&barrier);
 	}
-	texture->SetState(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	// The source mip is an SRV and the destination mip is a UAV. They must
+	// have disjoint views and states, including every face of a cubemap.
+	texture->SetState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 	for (uint32_t i = 1; i < mipLevels; i++)
 	{
 		URef<DescriptorSet>	descriptorSet = new DescriptorSet{ device, pipeline };
 		uint32_t width  = std::max(texture->GetWidth() >> i, 1u);
 		uint32_t height = std::max(texture->GetHeight() >> i, 1u);
 		descriptorSet->Set(0, sampler);
-		descriptorSet->Set(0, texture->GetDescriptor(i - 1), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, D3D12_DESCRIPTOR_RANGE_TYPE_UAV);
+		D3D12_SHADER_RESOURCE_VIEW_DESC sourceView{};
+		sourceView.Format = texture->GetFormat();
+		sourceView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		if (arrayLayer == 1)
+		{
+			sourceView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			sourceView.Texture2D.MostDetailedMip = i - 1;
+			sourceView.Texture2D.MipLevels = 1;
+		}
+		else
+		{
+			sourceView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+			sourceView.TextureCube.MostDetailedMip = i - 1;
+			sourceView.TextureCube.MipLevels = 1;
+		}
+		device->CreateShaderResourceView(*texture, &sourceView,
+			descriptorSet->GetDescriptors(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV).descriptor[sourceDescriptorIndex]);
 		descriptorSet->Set(1, texture->GetUAVDescriptor(i),  D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, D3D12_DESCRIPTOR_RANGE_TYPE_UAV);
+		std::array<Barrier<BarrierType::Transition>, 6> mipBarriers;
+		for (uint32_t layer = 0; layer < arrayLayer; ++layer)
+		{
+			mipBarriers[layer].Transition(*texture,
+				D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+				D3D12_RESOURCE_STATE_UNORDERED_ACCESS, i + layer * mipLevels);
+		}
+		commandList.ResourceBarrier(mipBarriers.data(), arrayLayer);
 
 		SetPipeline(pipeline);
 		SetDescriptorSet(descriptorSet);
@@ -651,12 +683,15 @@ void CommandBuffer::GenerateMipMaps(SuperTexture *_texture, Filter filter)
 		};
 
 		PushConstants(ShaderStage::Compute, ratio, sizeof(ratio), 0);
-		Dispatch(std::max(SLALIGN(width / 8, 8), 1u), std::max(SLALIGN(height / 8, 8), 1u), arrayLayer);
+		Dispatch((width + 7) / 8, (height + 7) / 8, arrayLayer);
 
-		Barrier<BarrierType::UAV> barrier{ *texture };
-		commandList.ResourceBarrier(&barrier);
+		for (uint32_t layer = 0; layer < arrayLayer; ++layer)
+		{
+			mipBarriers[layer].Swap();
+		}
+		commandList.ResourceBarrier(mipBarriers.data(), arrayLayer);
 	}
-	Barrier<BarrierType::Transition> toCommon{ *texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON };
+	Barrier<BarrierType::Transition> toCommon{ *texture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON };
 	commandList.ResourceBarrier(&toCommon);
 	texture->SetState(D3D12_RESOURCE_STATE_COMMON);
 

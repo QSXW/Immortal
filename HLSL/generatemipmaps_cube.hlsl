@@ -37,6 +37,10 @@ float3 FaceUVToDirection(uint face, float2 uv)
 [numthreads(8, 8, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
+	uint width, height, layers;
+	Dst.GetDimensions(width, height, layers);
+	if (DTid.x >= width || DTid.y >= height || DTid.z >= layers)
+		return;
 	float2 uv = push_constant.ratio * (float2(DTid.xy) + 0.5f);
 	float3 dir = FaceUVToDirection(DTid.z, uv);
 	float4 color = Src.SampleLevel(Sampler, dir, 0.0f);

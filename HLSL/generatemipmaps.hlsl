@@ -17,6 +17,10 @@ PushConstant push_constant;
 [numthreads( 8, 8, 1 )]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
+	uint width, height;
+	Dst.GetDimensions(width, height);
+	if (DTid.x >= width || DTid.y >= height)
+		return;
 	float2 uv = push_constant.ratio * (float2(DTid.xy) + 0.5f);
 	float4 color = Src.SampleLevel(Sampler, uv, 0);
 
