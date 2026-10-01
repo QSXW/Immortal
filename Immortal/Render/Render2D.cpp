@@ -36,14 +36,10 @@ Render2D::Render2D() :
         }
     );
 
-	descriptorSet = device->CreateDescriptorSet(pipeline);
-
 	pointSampler  = device->CreateSampler(Filter::Nearest, AddressMode::Clamp);
 	linearSampler = device->CreateSampler(Filter::Nearest, Filter::Linear, Filter::Linear, AddressMode::Clamp, CompareOperation::Never, 0.0f, 0.0f);
-	descriptorSet->Set(0, linearSampler);
 	sampler = linearSampler;
 
-    vertexBuffer = device->CreateBuffer(BufferType::Vertex, sizeof(RectVertex) * MaxVertices);
     indexBuffer  = device->CreateBuffer(BufferType::Index,  sizeof(uint32_t)   * MaxIndices );
 
     uint32_t *ptr = {};
@@ -65,20 +61,36 @@ Render2D::Render2D() :
 
 Render2D::~Render2D()
 {
-
+    // Convert to the virtual Pipeline base before deferred destruction.
+    Graphics::ReleaseResource(Ref<Pipeline>{ pipeline });
 }
 
 void Render2D::Flush()
 {
-    if (!rectIndexCount)
+    if (!commandBuffer || !rectIndexCount)
     {
         return;
     }
 
-    if (pRectVertex)
-	{
-		vertexBuffer->Unmap();
-	}
+    // Both bindings and vertex data are immutable until this graphics draw
+    // finishes. A compute completion fence cannot retire these resources.
+    auto device = Graphics::GetDevice();
+    GObject<Buffer> vertexBuffer{ device->CreateBuffer(
+        BufferType::Vertex, vertices.size() * sizeof(RectVertex)) };
+    vertexBuffer->Fill(vertices.data(), vertices.size() * sizeof(RectVertex), 0);
+    GObject<DescriptorSet> descriptorSet{ device->CreateDescriptorSet(pipeline) };
+    descriptorSet->Set(0, sampler);
+    // Initialize the entire shader array, including unused slots in this batch.
+    for (uint32_t i = 0; i < MaxTextureSlots; ++i)
+    {
+        descriptorSet->Set(i + 1, textures[i < textureIndex ? i : 0]);
+    }
+    for (uint32_t i = 0; i < textureIndex; ++i)
+    {
+        // Descriptor sets do not own textures. Keep each binding alive using
+        // the same graphics-frame retirement as the local GObjects above.
+        Graphics::ReleaseResource(textures[i]);
+    }
 
     uint32_t indexCount = rectIndexCount;
 	Buffer *buffers[] = { vertexBuffer };
@@ -93,7 +105,11 @@ void Render2D::Flush()
 void Render2D::StartBatch()
 {
     rectIndexCount = 0;
-	vertexBuffer->Map((void **)&pRectVertex, vertexBuffer->GetSize(), 0);
+    vertices.clear();
+    for (uint32_t i = 0; i < textureIndex; ++i)
+    {
+        textures[i].Reset();
+    }
     textureIndex   = 0;
 }
 
@@ -109,23 +125,15 @@ void Render2D::BeginScene(CommandBuffer *_commandBuffer, const Camera &camera)
 	const OrthographicCamera &orthographicCamera = (const OrthographicCamera &)camera;
     if (orthographicCamera.GetZoomLevel() <= 0.001)
     {
-        if (sampler != pointSampler)
-        {
-			sampler = pointSampler;
-			descriptorSet->Set(0, sampler);
-        }
+        sampler = pointSampler;
     }
     else
     {
-		if (sampler != linearSampler)
-		{
-			sampler = linearSampler;
-			descriptorSet->Set(0, sampler);
-		}
+        sampler = linearSampler;
     }
 
     viewProjection = camera.ViewProjection();
-	NextBatch();
+	StartBatch();
 }
 
 void Render2D::EndScene()
@@ -141,6 +149,11 @@ void Render2D::DrawRect(const Matrix4 &transform, const Vector4 &color, int obje
 
 void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, float tilingFactor, const Vector4 &tintColor, int object)
 {
+    if (!commandBuffer || !texture)
+    {
+        return;
+    }
+
 	Graphics::SetSyncEvent((Ref<Texture> &)texture);
     constexpr size_t RectVertexCount = 4;
     static Vector2 textureCoords[] = {
@@ -174,22 +187,18 @@ void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, f
     if (index == textureIndex)
     {
 		index = textureIndex++;
-		descriptorSet->Set(textureIndex, texture);
 		textures[index] = texture;
     }
-    else
-    {
-		index--;
-    }
 
-    for (size_t i = 0; i < RectVertexCount; i++, pRectVertex++)
+    for (size_t i = 0; i < RectVertexCount; ++i)
     {
-        pRectVertex->Position     = Vector4{ transform * RectVertexPosition[i] };
-        pRectVertex->Color        = tintColor;
-        pRectVertex->TexCoord     = textureCoords[i];
-		pRectVertex->TexIndex     = index;
-        pRectVertex->TilingFactor = tilingFactor;
-        pRectVertex->Object       = object;
+        auto &vertex = vertices.emplace_back();
+        vertex.Position     = Vector4{ transform * RectVertexPosition[i] };
+        vertex.Color        = tintColor;
+        vertex.TexCoord     = textureCoords[i];
+        vertex.TexIndex     = index;
+        vertex.TilingFactor = tilingFactor;
+        vertex.Object       = object;
     }
 
     rectIndexCount += 6;

@@ -6,8 +6,10 @@
 #include "Scene/Component.h"
 #include "Math/Vector.h"
 #include "Graphics/LightGraphics.h"
+#include "GObject.h"
 
 #include <array>
+#include <vector>
 
 namespace Immortal
 {
@@ -127,23 +129,17 @@ public:
 
     uint32_t rectIndexCount;
 
-    URef<Buffer> vertexBuffer;
-
-    URef<Buffer> indexBuffer;
-
-    URef<DescriptorSet>descriptorSet;
+    GObject<Buffer> indexBuffer;
 
     Sampler *sampler;
-    URef<Sampler> linearSampler;
-    URef<Sampler> pointSampler;
+    GObject<Sampler> linearSampler;
+    GObject<Sampler> pointSampler;
 
-	std::array<Texture *, MaxTextureSlots> textures;
+	std::array<Ref<Texture>, MaxTextureSlots> textures{};
 
-	uint32_t textureIndex;
+	uint32_t textureIndex = 0;
 
-	Vector4 RectVertexPositions[4];
-
-	RectVertex *pRectVertex = nullptr;
+    std::vector<RectVertex> vertices;
 };
 
 }
