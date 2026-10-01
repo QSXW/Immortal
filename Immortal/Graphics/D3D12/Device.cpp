@@ -24,6 +24,38 @@ namespace Immortal
 namespace D3D12
 {
 
+constexpr uint32_t kMaxTexture2DDimension = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+constexpr uint32_t kMaxTexture2DArrayLayers = D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
+constexpr uint16_t kMaxTexture2DMipLevels = D3D12_REQ_MIP_LEVELS;
+
+bool IsValidTexture2DDescription(uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers)
+{
+	return width > 0 && height > 0 && mipLevels > 0 && arrayLayers > 0 &&
+	       width <= kMaxTexture2DDimension && height <= kMaxTexture2DDimension &&
+	       mipLevels <= kMaxTexture2DMipLevels &&
+	       arrayLayers <= kMaxTexture2DArrayLayers;
+}
+
+void LogRejectedTexture2D(
+	const char *operation,
+	uint32_t width,
+	uint32_t height,
+	uint16_t mipLevels,
+	uint16_t arrayLayers)
+{
+	LOG::ERR(
+		"D3D12 {} rejected texture {}x{}, {} mip levels, {} array layers; maximum is {}x{}, {} mip levels, {} array layers.",
+		operation,
+		width,
+		height,
+		mipLevels,
+		arrayLayers,
+		kMaxTexture2DDimension,
+		kMaxTexture2DDimension,
+		kMaxTexture2DMipLevels,
+		kMaxTexture2DArrayLayers);
+}
+
 D3D12_COMMAND_LIST_TYPE CAST(QueueType type)
 {
 	switch (type)
@@ -218,6 +250,12 @@ SuperComputePipeline *Device::CreateComputePipeline(SuperShader *shader)
 
 SuperTexture *Device::CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type)
 {
+	if (!IsValidTexture2DDescription(width, height, mipLevels, arrayLayers))
+	{
+		LogRejectedTexture2D("CreateTexture", width, height, mipLevels, arrayLayers);
+		return nullptr;
+	}
+
 	return new Texture{ this, format, width, height, mipLevels, arrayLayers, type };
 }
 
