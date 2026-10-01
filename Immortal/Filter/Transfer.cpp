@@ -5,6 +5,7 @@
  */
 
 #include "Transfer.h"
+#include "Vision/Common/SamplingFactor.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,54 @@ struct TransferProxyData
     size_t   size;
     Format   format;
 };
+
+static bool IsPackedRgb(Format format);
+static Ref<Texture> UploadPackedRgbAsFloat(
+    const Picture &picture,
+    AsyncComputeThread *asyncComputeThread,
+    bool outputMipmaps,
+    Format outputFormat);
+
+static float HalfToFloat(uint16_t value)
+{
+    const uint32_t sign = uint32_t(value & 0x8000u) << 16;
+    uint32_t exponent = (value >> 10) & 0x1fu;
+    uint32_t mantissa = value & 0x03ffu;
+    uint32_t bits = 0;
+
+    if (exponent == 0)
+    {
+        if (mantissa == 0)
+        {
+            bits = sign;
+        }
+        else
+        {
+            int32_t normalizedExponent = -14;
+            while ((mantissa & 0x0400u) == 0)
+            {
+                mantissa <<= 1;
+                --normalizedExponent;
+            }
+            mantissa &= 0x03ffu;
+            bits = sign |
+                uint32_t(normalizedExponent + 127) << 23 |
+                mantissa << 13;
+        }
+    }
+    else if (exponent == 0x1fu)
+    {
+        bits = sign | 0x7f800000u | (mantissa << 13);
+    }
+    else
+    {
+        bits = sign | ((exponent + 112u) << 23) | (mantissa << 13);
+    }
+
+    float result = 0.0f;
+    std::memcpy(&result, &bits, sizeof(result));
+    return result;
+}
 
 static void FillComponentFormat(Format format, Format *formats)
 {
@@ -89,6 +138,99 @@ TransferNode::TransferNode(const TransferNode &other)
 void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncComputeThread)
 {
     auto &format = picture.GetFormat();
+
+#ifdef _WIN32
+    // Tagged frames already carry SRV-backed Texture views over the decoded
+    // D3D12 resource. Retaining those views avoids creating or copying a
+    // second texture; the legacy branch below only creates equivalent views.
+    const bool textureFrame =
+        reinterpret_cast<uintptr_t>(picture[Vision::FFHardwareContext::D3D12FrameInfo::kTextureFrameTagIndex]) ==
+        Vision::FFHardwareContext::D3D12FrameInfo::kTextureFrameTag;
+    const uint32_t texturePlaneCount = textureFrame
+        ? std::min<uint32_t>(
+            static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
+                picture[Vision::FFHardwareContext::D3D12FrameInfo::kTextureFramePlaneCountIndex])),
+            Vision::FFHardwareContext::D3D12FrameInfo::kMaxResources)
+        : 0u;
+    const bool directD3D12Format = textureFrame ||
+        format == Format::NV12 || format == Format::P010 ||
+        format == Format::P012 || format == Format::P016 ||
+        format == Format::P210 || format == Format::P212 ||
+        format == Format::P216 || format == Format::NV16 ||
+        format == Format::NV24 ||
+        format == Format::P410 || format == Format::P412 ||
+        format == Format::P416 || format == Format::Y210 ||
+        format == Format::Y216;
+    if (picture.GetMemoryType() == Vision::PictureMemoryType::Device &&
+        directD3D12Format && asyncComputeThread && Graphics::GetDevice() &&
+        Graphics::GetDevice()->GetBackendAPI() == BackendAPI::D3D12 &&
+        picture[0] && picture[1])
+    {
+        for (auto &texture : output)
+        {
+            Graphics::ReleaseResource(texture);
+        }
+        output.clear();
+        output.resize(textureFrame
+            ? std::min<uint32_t>(texturePlaneCount, Vision::FFHardwareContext::D3D12FrameInfo::kMaxResources)
+            : 2u);
+        if (textureFrame && !texturePlaneCount)
+        {
+            LOG::ERR("TransferNode received a tagged D3D12 frame with no texture planes");
+            return;
+        }
+        if (textureFrame)
+        {
+            // FFCodec stores engine Texture wrappers in this tagged layout;
+            // Graphics::CreateTexture(Picture, plane) expects a raw
+            // ID3D12Resource and would reinterpret the wrapper as a COM object.
+            output[0] = Ref<Texture>{reinterpret_cast<Texture *>(picture[0])};
+            for (uint32_t plane = 1; plane < output.size(); ++plane)
+            {
+                output[plane] = Ref<Texture>{reinterpret_cast<Texture *>(picture[plane])};
+            }
+        }
+        else
+        {
+            output[0] = Graphics::CreateTexture(picture, static_cast<size_t>(0));
+            output[1] = Graphics::CreateTexture(picture, static_cast<size_t>(1));
+        }
+        const bool texturesReady = std::all_of(
+            output.begin(),
+            output.end(),
+            [](const Ref<Texture> &texture) { return !!texture; });
+        if (texturesReady)
+        {
+            const uint32_t fenceIndex = textureFrame ? texturePlaneCount : 1u;
+            const uint32_t valueIndex = fenceIndex + 1;
+            D3D::ComPtr<ID3D12Fence> fence = reinterpret_cast<ID3D12Fence *>(
+                picture[fenceIndex]);
+            const uint64_t value = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(
+                picture[valueIndex]));
+            asyncComputeThread->Execute<QueueTask>([fence, value](Queue *_queue) {
+                auto *queue = _queue
+                    ? reinterpret_cast<ID3D12CommandQueue *>(_queue->GetBackendHandle())
+                    : nullptr;
+                if (!queue || !fence || FAILED(queue->Wait(fence.Get(), value)))
+                {
+                    LOG::ERR("Failed to wait D3D12VA fence `{}` and value `{}`", (void *)fence.Get(), value);
+                }
+            });
+            return;
+        }
+
+        for (auto &texture : output)
+        {
+            Graphics::ReleaseResource(texture);
+        }
+        output.clear();
+        if (textureFrame)
+        {
+            LOG::ERR("TransferNode could not retain the tagged D3D12 texture frame");
+            return;
+        }
+    }
+#endif
 
     SamplingFactor factors[SamplingFactor::kMaxSublayer] = {};
     GetSamplingFactor(format, factors);
@@ -206,13 +348,16 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
 #ifdef _WIN32
     if (picture.GetMemoryType() == Vision::PictureMemoryType::Device)
     {
-        ID3D12Fence *fence = (ID3D12Fence *)picture[1];
-        uint64_t     value = (uint64_t)picture[2];
+        D3D::ComPtr<ID3D12Fence> fence =
+            reinterpret_cast<ID3D12Fence *>(picture[1]);
+        uint64_t value = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(picture[2]));
         asyncComputeThread->Execute<QueueTask>([fence, value](Queue *_queue) {
-            auto queue = (ID3D12CommandQueue *)_queue->GetBackendHandle();
-            if (FAILED(queue->Wait(fence, value)))
+            auto *queue = _queue
+                ? reinterpret_cast<ID3D12CommandQueue *>(_queue->GetBackendHandle())
+                : nullptr;
+            if (!queue || !fence || FAILED(queue->Wait(fence.Get(), value)))
             {
-                LOG::ERR("Failed to wait fence `{}` and value `{}`", (void *) fence, value);
+                LOG::ERR("Failed to wait fence `{}` and value `{}`", (void *)fence.Get(), value);
             }
         });
     }
@@ -227,9 +372,29 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
 #ifdef _WIN32
         if (picture.GetMemoryType() == Vision::PictureMemoryType::Device)
         {
+            auto *source = reinterpret_cast<ID3D12Resource *>(picture[0]);
+            if (!source)
+            {
+                LOG::ERR("TransferNode received a device picture without a D3D12 resource");
+                return;
+            }
+
+            const D3D12_RESOURCE_DESC sourceDesc = source->GetDesc();
+            const UINT mipLevels = std::max<UINT>(1, sourceDesc.MipLevels);
+            const UINT arraySize = std::max<UINT>(1, sourceDesc.DepthOrArraySize);
+            const UINT arraySlice = static_cast<UINT>(reinterpret_cast<uintptr_t>(picture[3]));
+            if (arraySlice >= arraySize)
+            {
+                LOG::ERR("TransferNode received D3D12VA array slice {} for an array with {} slices", arraySlice, arraySize);
+                return;
+            }
+
             for (size_t i = 0; i < planeCount; i++)
             {
-                commandBuffer->CopyPlatformSpecificSubresource(uploadOutputs[i], 0, (ID3D12Resource *)picture[0], i);
+                // D3D12 subresources are ordered by mip, array slice, then plane.
+                const UINT sourceSubresource = arraySlice * mipLevels +
+                    static_cast<UINT>(i) * mipLevels * arraySize;
+                commandBuffer->CopyPlatformSpecificSubresource(uploadOutputs[i], 0, source, sourceSubresource);
             }
         }
         else
