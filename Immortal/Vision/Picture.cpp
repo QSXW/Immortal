@@ -28,6 +28,10 @@ static BaseProperty *AllocateSideData(PropertyType type)
 		size = sizeof(MasteringDisplayMetadataProperty);
 		break;
 
+	case PropertyType::DolbyVisionMetadata:
+		size = sizeof(DolbyVisionMetadataProperty);
+		break;
+
     default:
 	    return nullptr;
     }

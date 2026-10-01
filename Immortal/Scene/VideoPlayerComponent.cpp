@@ -43,6 +43,33 @@ static double SteadyTimeSeconds()
 	return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+static void CopyHDRPictureProperties(Picture &destination, const Picture &source)
+{
+	if (const auto *contentLight = source.GetProperty<Vision::ContentLightLevelProperty>())
+	{
+		if (auto *property = destination.AllocateProperty<Vision::ContentLightLevelProperty>())
+		{
+			*property = *contentLight;
+		}
+	}
+
+	if (const auto *masteringDisplay = source.GetProperty<Vision::MasteringDisplayMetadataProperty>())
+	{
+		if (auto *property = destination.AllocateProperty<Vision::MasteringDisplayMetadataProperty>())
+		{
+			*property = *masteringDisplay;
+		}
+	}
+
+	if (const auto *dolbyVision = source.GetProperty<Vision::DolbyVisionMetadataProperty>())
+	{
+		if (auto *property = destination.AllocateProperty<Vision::DolbyVisionMetadataProperty>())
+		{
+			*property = *dolbyVision;
+		}
+	}
+}
+
 static double GetClock(const FfplayClock &c)
 {
 	if (c.paused)
@@ -955,6 +982,7 @@ void VideoPlayerContext::GetPictures(bool eof = false)
 			picture.SetFlags(sourcePicture.GetFlags());
 			picture.SetColorSpace(sourcePicture.GetColorSpace());
 			picture.SetColorTransferCharacteristic(sourcePicture.GetColorTransferCharacteristic());
+			CopyHDRPictureProperties(picture, sourcePicture);
 			Graphics::Transfer(picture, output, asyncComputeThread);
 			asyncComputeThread->Execute<ExecutionCompletedTask>([=, this]() {
 				auto completeTask = [this, eof] {

@@ -22,6 +22,12 @@ struct SwrContext;
 struct SwsContext;
 struct AVAudioFifo;
 struct AVSubtitle;
+#if HAVE_FFMPEG
+extern "C"
+{
+#include <libavutil/dovi_meta.h>
+}
+#endif
 namespace Immortal
 {
 namespace Vision
@@ -286,6 +292,9 @@ protected:
     AudioFormatSpec decodedAudioFormat{};
 
     const AVStream *decoderStream = nullptr;
+
+    AVDOVIDecoderConfigurationRecord doviConfiguration{};
+    bool doviConfigurationValid = false;
 
     mutable String lastError;
 #endif // HAVE_FFMPEG

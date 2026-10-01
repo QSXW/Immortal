@@ -9,6 +9,7 @@
 
 #include "FileSystem/FileSystem.h"
 
+#include "Graphics/Types.h"
 #include "Framework/Application.h"
 
 #include "Shared/Async.h"

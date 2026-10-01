@@ -102,6 +102,8 @@ list(TRANSFORM IMAGE_CODEC_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Image/")
 set(VIDEO_CODEC_FILES
     DAV1DCodec.cpp
     DAV1DCodec.h
+    DolbyVision.cpp
+    DolbyVision.h
     FFCodec.cpp
     FFCodec.h
     FFHardwareContext.cpp
@@ -184,6 +186,127 @@ endif()
 
 if (TARGET NVCodecHeaders)
     target_link_libraries(${PROJECT_NAME} PRIVATE NVCodecHeaders)
+endif()
+
+# libdovi is optional because FFmpeg already exposes the stateful parsed RPU
+# metadata used by DolbyVisionPipeline. When a standalone libdovi installation
+# is supplied, use its raw UNSPEC-62 parser for header-level fallback data. If
+# the symbols are carried by FFmpeg's static link interface instead, probe that
+# target directly. The v3 C API had a breaking mapping refactor, so merely
+# finding a header is insufficient: probe the exact API before compiling
+# against its fields.
+option(MONTAGE_ENABLE_LIBDOVI "Enable direct libdovi RPU parsing" ON)
+set(MONTAGE_LIBDOVI_ROOT "" CACHE PATH "Root directory of a libdovi installation")
+if (MONTAGE_ENABLE_LIBDOVI)
+    find_path(MONTAGE_LIBDOVI_INCLUDE_DIR
+        NAMES libdovi/rpu_parser.h
+        HINTS "${MONTAGE_LIBDOVI_ROOT}/include")
+    find_library(MONTAGE_LIBDOVI_LIBRARY
+        NAMES dovi libdovi
+        HINTS "${MONTAGE_LIBDOVI_ROOT}/lib")
+    set(_montage_libdovi_link_libraries "")
+    if (MONTAGE_LIBDOVI_LIBRARY)
+        list(APPEND _montage_libdovi_link_libraries "${MONTAGE_LIBDOVI_LIBRARY}")
+    elseif (TARGET FFmpeg)
+        # Some FFmpeg builds statically fold libplacebo/libdovi into the
+        # FFmpeg target and do not install a separate dovi library.
+        list(APPEND _montage_libdovi_link_libraries FFmpeg)
+    endif()
+
+    if (MONTAGE_LIBDOVI_INCLUDE_DIR AND _montage_libdovi_link_libraries)
+        include(CheckCXXSourceCompiles)
+        set(_montage_saved_required_includes "${CMAKE_REQUIRED_INCLUDES}")
+        set(_montage_saved_required_libraries "${CMAKE_REQUIRED_LIBRARIES}")
+        set(CMAKE_REQUIRED_INCLUDES "${MONTAGE_LIBDOVI_INCLUDE_DIR};${CMAKE_REQUIRED_INCLUDES}")
+        set(CMAKE_REQUIRED_LIBRARIES "${_montage_libdovi_link_libraries};${CMAKE_REQUIRED_LIBRARIES}")
+        unset(MONTAGE_LIBDOVI_API_V3_SUPPORTED)
+        unset(MONTAGE_LIBDOVI_API_V3_SUPPORTED CACHE)
+        check_cxx_source_compiles("\
+#include <libdovi/rpu_parser.h>
+int main(int argc, char **)
+{
+    constexpr auto header_size = sizeof(((DoviRpuDataHeader *) 0)->guessed_profile) +
+        sizeof(((DoviRpuDataHeader *) 0)->coefficient_data_type) +
+        sizeof(((DoviRpuDataHeader *) 0)->el_type) +
+        sizeof(((DoviRpuDataHeader *) 0)->bl_bit_depth_minus8) +
+        sizeof(((DoviRpuDataHeader *) 0)->el_bit_depth_minus8) +
+        sizeof(((DoviRpuDataHeader *) 0)->vdr_bit_depth_minus8) +
+        sizeof(((DoviRpuDataHeader *) 0)->coefficient_log2_denom) +
+        sizeof(((DoviRpuDataHeader *) 0)->disable_residual_flag) +
+        sizeof(((DoviRpuDataHeader *) 0)->use_prev_vdr_rpu_flag) +
+        sizeof(((DoviRpuDataHeader *) 0)->vdr_dm_metadata_present_flag);
+    constexpr auto mapping_size = sizeof(((DoviRpuDataMapping *) 0)->curves[0].num_pivots_minus2) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].pivots.len) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].mapping_idc) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].polynomial) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].polynomial->poly_order_minus1.data) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].polynomial->linear_interp_flag.data) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].polynomial->poly_coef.list) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].polynomial->poly_coef_int.list) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].mmr->mmr_order_minus1.data) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].mmr->mmr_constant.data) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].mmr->mmr_constant_int.data) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].mmr->mmr_coef.list) +
+        sizeof(((DoviRpuDataMapping *) 0)->curves[0].mmr->mmr_coef_int.list) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq_method_idc) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->nlq_offset[0]) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->vdr_in_max_int[0]) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->vdr_in_max[0]) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->linear_deadzone_slope_int[0]) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->linear_deadzone_slope[0]) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->linear_deadzone_threshold_int[0]) +
+        sizeof(((DoviRpuDataMapping *) 0)->nlq->linear_deadzone_threshold[0]);
+    constexpr auto dm_size = sizeof(((DoviVdrDmData *) 0)->compressed) +
+        sizeof(((DoviVdrDmData *) 0)->scene_refresh_flag) +
+        sizeof(((DoviVdrDmData *) 0)->ycc_to_rgb_coef0) +
+        sizeof(((DoviVdrDmData *) 0)->ycc_to_rgb_coef8) +
+        sizeof(((DoviVdrDmData *) 0)->ycc_to_rgb_offset0) +
+        sizeof(((DoviVdrDmData *) 0)->ycc_to_rgb_offset2) +
+        sizeof(((DoviVdrDmData *) 0)->rgb_to_lms_coef0) +
+        sizeof(((DoviVdrDmData *) 0)->rgb_to_lms_coef8) +
+        sizeof(((DoviVdrDmData *) 0)->source_min_pq) +
+        sizeof(((DoviVdrDmData *) 0)->source_max_pq) +
+        sizeof(((DoviVdrDmData *) 0)->dm_data.level6->max_display_mastering_luminance) +
+        sizeof(((DoviVdrDmData *) 0)->dm_data.level6->min_display_mastering_luminance) +
+        sizeof(((DoviVdrDmData *) 0)->dm_data.level6->max_content_light_level) +
+        sizeof(((DoviVdrDmData *) 0)->dm_data.level6->max_frame_average_light_level);
+    volatile int link_probe = argc;
+    if (link_probe < 0) {
+        DoviRpuOpaque *rpu = dovi_parse_unspec62_nalu(nullptr, 0);
+        const char *error = dovi_rpu_get_error(rpu);
+        const DoviRpuDataHeader *header = dovi_rpu_get_header(rpu);
+        const DoviRpuDataMapping *mapping = dovi_rpu_get_data_mapping(rpu);
+        const DoviVdrDmData *dm = dovi_rpu_get_vdr_dm_data(rpu);
+        dovi_rpu_free_header(header);
+        dovi_rpu_free_data_mapping(mapping);
+        dovi_rpu_free_vdr_dm_data(dm);
+        dovi_rpu_free(rpu);
+        return error ? 1 : 0;
+    }
+    return header_size && mapping_size && dm_size ? 0 : 1;
+}
+" MONTAGE_LIBDOVI_API_V3_SUPPORTED)
+        set(CMAKE_REQUIRED_INCLUDES "${_montage_saved_required_includes}")
+        set(CMAKE_REQUIRED_LIBRARIES "${_montage_saved_required_libraries}")
+        unset(_montage_saved_required_includes)
+        unset(_montage_saved_required_libraries)
+
+        if (MONTAGE_LIBDOVI_API_V3_SUPPORTED)
+            target_include_directories(${PROJECT_NAME} PRIVATE ${MONTAGE_LIBDOVI_INCLUDE_DIR})
+            if (MONTAGE_LIBDOVI_LIBRARY)
+                target_link_libraries(${PROJECT_NAME} PRIVATE ${MONTAGE_LIBDOVI_LIBRARY})
+            endif()
+            target_compile_definitions(${PROJECT_NAME} PRIVATE MONTAGE_HAVE_LIBDOVI_API_V3=1)
+        else()
+            message(STATUS "libdovi was found, but its v3 C API probe failed; raw RPU parsing is disabled")
+        endif()
+    elseif (MONTAGE_LIBDOVI_INCLUDE_DIR)
+        message(STATUS "libdovi headers were found, but no standalone library or FFmpeg link target is available; raw RPU parsing is disabled")
+    elseif (_montage_libdovi_link_libraries)
+        message(STATUS "libdovi link symbols are available, but libdovi/rpu_parser.h was not found; raw RPU parsing is disabled")
+    endif()
+    unset(_montage_libdovi_link_libraries)
 endif()
 
 target_include_directories(${PROJECT_NAME} PUBLIC

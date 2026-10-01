@@ -1,5 +1,6 @@
 #include "FFCodec.h"
 #include "FFHardwareContext.h"
+#include "Vision/Video/DolbyVision.h"
 #include "Vision/MediaFormat/FFFormat.h"
 #include "Vision/Processing/ColorSpace.h"
 #include "Audio/Device.h"
@@ -2651,6 +2652,79 @@ CodecError FFCodec::GetPicture(Picture &picture)
 					: frameTransfer);
 			CopyHDRFrameSideData(frame, picture);
 
+			const AVFrameSideData *doviRpu = av_frame_get_side_data(
+				frame,
+				AV_FRAME_DATA_DOVI_RPU_BUFFER);
+			const AVFrameSideData *doviMetadata = av_frame_get_side_data(
+				frame,
+				AV_FRAME_DATA_DOVI_METADATA);
+			if ((doviRpu && doviRpu->data && doviRpu->size) ||
+				(doviMetadata && doviMetadata->data && doviMetadata->size))
+			{
+				DolbyVisionMetadataProperty dovi{};
+				DolbyVisionPipeline::Populate(
+					frame,
+					doviConfigurationValid ? &doviConfiguration : nullptr,
+					dovi);
+				if (dovi.rpuPresent || dovi.valid)
+				{
+					// Only a complete, supported mapping reaches the Dolby Vision
+					// shader. A raw-header-only RPU remains attached for reporting,
+					// but its source pixels still use their original frame tags.
+					if (dovi.IsProcessable())
+					{
+						// Dolby Vision's RPU matrix and PQ stages produce BT.2020/PQ
+						// regardless of the source frame tags.
+						picture.SetColorSpace(ColorSpace::BT2020);
+						picture.SetColorTransferCharacteristic(ColorTransferCharacteristic::SMPTE2084);
+					}
+					if (auto *property = picture.AllocateProperty<DolbyVisionMetadataProperty>())
+					{
+						*property = dovi;
+						property->type = PropertyType::DolbyVisionMetadata;
+
+						if (dovi.maxCLL || dovi.maxFALL)
+						{
+							auto *light = picture.GetProperty<ContentLightLevelProperty>();
+							if (!light)
+							{
+								light = picture.AllocateProperty<ContentLightLevelProperty>();
+							}
+							if (light)
+							{
+								light->maxContentLightLevel = dovi.maxCLL;
+								light->maxFrameAverageLightLevel = dovi.maxFALL;
+							}
+						}
+
+						if (dovi.hasStaticHdr || dovi.hasMasteringPrimaries)
+						{
+							auto *mastering = picture.GetProperty<MasteringDisplayMetadataProperty>();
+							if (!mastering)
+							{
+								mastering = picture.AllocateProperty<MasteringDisplayMetadataProperty>();
+							}
+							if (mastering && dovi.hasMasteringPrimaries && !mastering->hasPrimaries)
+							{
+								mastering->hasPrimaries = true;
+								for (int primary = 0; primary < 3; ++primary)
+								{
+									mastering->displayPrimaries[primary][0] = dovi.masteringPrimaries[primary][0];
+									mastering->displayPrimaries[primary][1] = dovi.masteringPrimaries[primary][1];
+								}
+								mastering->whitePoint[0] = dovi.masteringWhitePoint[0];
+								mastering->whitePoint[1] = dovi.masteringWhitePoint[1];
+							}
+							if (mastering && dovi.hasStaticHdr && !mastering->hasLuminance)
+							{
+								mastering->hasLuminance = true;
+								mastering->minLuminance = dovi.masteringMinLuminance;
+								mastering->maxLuminance = dovi.masteringMaxLuminance;
+							}
+						}
+					}
+				}
+			}
 		}
 
 		picture.SetSampleAspectRatio(ResolveSampleAspectRatio(frame, handle, sampleAspectRatio));
@@ -3594,6 +3668,8 @@ CodecError FFCodec::RecoverDecoder(CodecError error)
 CodecError FFCodec::InitializeDecoder(int _codecId, const AVStream *stream)
 {
     decoderStream = stream;
+    doviConfiguration = {};
+    doviConfigurationValid = false;
     {
         std::lock_guard lock{ decodedAudioFormatMutex };
         decodedAudioFormat = {};
@@ -3607,6 +3683,27 @@ CodecError FFCodec::InitializeDecoder(int _codecId, const AVStream *stream)
 
     if (stream)
     {
+		const AVPacketSideData *doviConfigurationSideData = av_packet_side_data_get(
+			stream->codecpar->coded_side_data,
+			stream->codecpar->nb_coded_side_data,
+			AV_PKT_DATA_DOVI_CONF);
+		// The first eight configuration bytes have been stable since the
+		// original DOVI record. FFmpeg explicitly keeps the struct size out of
+		// its public ABI, so accept older side-data records and copy only what is
+		// present.
+		constexpr size_t doviConfigurationCoreSize = 8;
+		if (doviConfigurationSideData &&
+			doviConfigurationSideData->data &&
+			doviConfigurationSideData->size >= doviConfigurationCoreSize)
+		{
+			memcpy(
+				&doviConfiguration,
+				doviConfigurationSideData->data,
+			std::min<size_t>(
+				doviConfigurationSideData->size,
+				sizeof(doviConfiguration)));
+			doviConfigurationValid = true;
+		}
 
         const AVPacketSideData *packageSideData = av_packet_side_data_get(
             stream->codecpar->coded_side_data,

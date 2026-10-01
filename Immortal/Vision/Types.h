@@ -76,6 +76,7 @@ enum class PropertyType
 	ICCProfile,
 	ContentLightLevel,
 	MasteringDisplayMetadata,
+	DolbyVisionMetadata,
 };
 
 struct BaseProperty
@@ -130,6 +131,53 @@ struct DolbyVisionReshapingComponent
 	float mmrCoeffs[8][3][7]{};
 };
 
+struct DolbyVisionMetadataProperty : public BaseProperty
+{
+	static constexpr PropertyType Type = PropertyType::DolbyVisionMetadata;
+
+	bool valid = false;
+	bool rpuPresent = false;
+	bool blPresent = true;
+	bool elPresent = false;
+	bool nlqActive = false;
+	bool sceneRefresh = false;
+	uint8_t profile = 0;
+	uint8_t blBitDepth = 0;
+	uint8_t elBitDepth = 0;
+	uint8_t vdrBitDepth = 0;
+
+	DolbyVisionReshapingComponent components[3]{};
+	float nlqOffset[3]{};
+	float nlqSlope[3]{};
+	float nlqThreshold[3]{};
+
+	// IPT-PQ -> BT.2020 RGB affine transform and post-PQ RGB -> LMS matrix.
+	float yccToRgb[3][3]{};
+	float yccToRgbOffset[3]{};
+	float rgbToLms[3][3]{};
+
+	bool hasSourceLuminance = false;
+	float sourceMinPq = 0.0f;
+	float sourceMaxPq = 0.0f;
+	uint32_t maxCLL = 0;
+	uint32_t maxFALL = 0;
+	bool hasStaticHdr = false;
+	float masteringMaxLuminance = 0.0f;
+	float masteringMinLuminance = 0.0f;
+	bool hasMasteringPrimaries = false;
+	float masteringPrimaries[3][2]{};
+	float masteringWhitePoint[2]{};
+
+	// A header-only RPU can identify a stream, but it does not contain the
+	// normalized curves and matrices required by the shader. Profile 4 also
+	// needs a dual-layer composition path that MediaPlayer does not provide.
+	bool IsProcessable() const
+	{
+		return valid && profile != 0 && profile != 4 &&
+			blBitDepth >= 8 && blBitDepth <= 16;
+	}
+};
+
 template <class T>
 struct PropertyeTypeGetter
 {
@@ -146,6 +194,7 @@ DEFINE_PROPERTY_GETTER(DisplayOrientation, DisplayOrientation)
 DEFINE_PROPERTY_GETTER(ICCProfileProperty, ICCProfile)
 DEFINE_PROPERTY_GETTER(ContentLightLevelProperty, ContentLightLevel)
 DEFINE_PROPERTY_GETTER(MasteringDisplayMetadataProperty, MasteringDisplayMetadata)
+DEFINE_PROPERTY_GETTER(DolbyVisionMetadataProperty, DolbyVisionMetadata)
 
 struct TrackInfo
 {

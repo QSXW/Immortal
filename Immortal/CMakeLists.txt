@@ -66,6 +66,8 @@ set(FS_FILES
 set(FILTER_FILES
     DisplayOrientationFilter.cpp
     DisplayOrientationFilter.h
+    DolbyVisionFilter.cpp
+    DolbyVisionFilter.h
     Filter.h
     GaussianBlurFilter.cpp
     GaussianBlurFilter.h
