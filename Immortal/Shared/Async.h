@@ -3,6 +3,7 @@
 #include "Core.h"
 
 #include <thread>
+#include <cstddef>
 #include <queue>
 #include <future>
 #include <functional>
@@ -169,6 +170,43 @@ public:
 			return std::nullopt;
 		}
 		return queue_.front();
+	}
+};
+
+// The task queues above intentionally support blocking waits.  Result
+// pipelines that are polled by a frame loop should use the lock-free queue
+// instead, so a producer cannot contend with the UI thread on a mutex.
+template <typename T>
+class LockFreeQueue
+{
+private:
+	moodycamel::ConcurrentQueue<T> queue_;
+
+public:
+	LockFreeQueue() = default;
+	LockFreeQueue(const LockFreeQueue &) = delete;
+	LockFreeQueue &operator=(const LockFreeQueue &) = delete;
+	LockFreeQueue(LockFreeQueue &&) noexcept = default;
+	LockFreeQueue &operator=(LockFreeQueue &&) noexcept = default;
+
+	bool enqueue(const T &item)
+	{
+		return queue_.enqueue(item);
+	}
+
+	bool enqueue(T &&item)
+	{
+		return queue_.enqueue(std::move(item));
+	}
+
+	bool try_dequeue(T &item)
+	{
+		return queue_.try_dequeue(item);
+	}
+
+	std::size_t size_approx() const
+	{
+		return queue_.size_approx();
 	}
 };
 
