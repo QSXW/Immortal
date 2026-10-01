@@ -275,6 +275,56 @@ static bool Float32RgbFormatNeedsByteSwap(AVPixelFormat format)
     return false;
 }
 
+static bool HasNegativeVideoStride(const AVFrame *frame)
+{
+    if (!frame)
+    {
+        return false;
+    }
+
+    const int planeCount = av_pix_fmt_count_planes((AVPixelFormat)frame->format);
+    for (int plane = 0; plane < planeCount; ++plane)
+    {
+        if (frame->data[plane] && frame->linesize[plane] < 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static AVFrame *CopyVideoFrameWithPositiveStrides(const AVFrame *source, int &error)
+{
+    error = 0;
+    AVFrame *copy = av_frame_alloc();
+    if (!copy)
+    {
+        error = AVERROR(ENOMEM);
+        return nullptr;
+    }
+
+    copy->format = source->format;
+    copy->width = source->width;
+    copy->height = source->height;
+    error = av_frame_get_buffer(copy, 0);
+    if (error >= 0)
+    {
+        error = av_frame_copy(copy, source);
+    }
+    if (error >= 0)
+    {
+        error = av_frame_copy_props(copy, source);
+    }
+    if (error < 0)
+    {
+        av_frame_free(&copy);
+        return nullptr;
+    }
+
+    return copy;
+}
+
 static Picture CopyFloat32RgbFrameToRgba32F(const AVFrame *frame)
 {
     if (!frame || frame->width <= 0 || frame->height <= 0)
