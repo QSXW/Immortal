@@ -1,9 +1,12 @@
 #include "Jxl.h"
+#include "Graphics/Types.h"
+
+#if HAVE_JXL
 #include <jxl/decode.h>
 #include <jxl/encode.h>
 #include <jxl/thread_parallel_runner.h>
 #include <jxl/resizable_parallel_runner.h>
-#include "Graphics/Types.h"
+#endif
 
 namespace Immortal
 {

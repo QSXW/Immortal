@@ -277,6 +277,12 @@ CodecError TurboJpegCodec::Decode(const uint8_t *data, size_t size)
     }
 	
     picture = Picture{(uint32_t)width, (uint32_t)height, format, true, {PropertyType::DisplayOrientation}};
+    // JPEG uses full-range samples and sRGB transfer by default. The YCbCr
+    // matrix is independent of that transfer; embedded ICC interpretation is
+    // applied by the image pipeline after decoding.
+    picture.SetColorSpace(isOutputYUV ? ColorSpace::BT601 : ColorSpace::SRGB);
+    picture.SetColorTransferCharacteristic(ColorTransferCharacteristic::IEC61966_2_1);
+    picture.SetFlags(PictureFlags::FullRange);
 
     if (isOutputYUV)
     {

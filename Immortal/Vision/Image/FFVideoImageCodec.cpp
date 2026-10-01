@@ -261,6 +261,43 @@ static CodecError OpenDecoder(const AVStream *stream, URef<FFCodec> &decoder)
     return decoder->OpenDecoder(info);
 }
 
+static ColorSpace ResolveStreamColorSpace(const AVCodecParameters *parameters)
+{
+    if (!parameters)
+    {
+        return ColorSpace::Unspecified;
+    }
+
+    switch (parameters->color_space)
+    {
+    case AVCOL_SPC_BT709:
+        return ColorSpace::BT709;
+    case AVCOL_SPC_FCC:
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M:
+        return ColorSpace::BT601;
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL:
+        return ColorSpace::BT2020;
+    default:
+        break;
+    }
+
+    // RGB images can omit matrix coefficients while still declaring primaries.
+    switch (parameters->color_primaries)
+    {
+    case AVCOL_PRI_BT709:
+        return ColorSpace::BT709;
+    case AVCOL_PRI_BT470BG:
+    case AVCOL_PRI_SMPTE170M:
+        return ColorSpace::BT601;
+    case AVCOL_PRI_BT2020:
+        return ColorSpace::BT2020;
+    default:
+        return ColorSpace::Unspecified;
+    }
+}
+
 static void ApplyStreamProperties(Picture &picture, const AVStream *stream)
 {
     if (!picture || !stream || !stream->codecpar)
@@ -268,10 +305,21 @@ static void ApplyStreamProperties(Picture &picture, const AVStream *stream)
         return;
     }
 
-    const AVColorTransferCharacteristic transfer = stream->codecpar->color_trc;
+    const AVCodecParameters *parameters = stream->codecpar;
+    const ColorSpace colorSpace = ResolveStreamColorSpace(parameters);
+    if (colorSpace != ColorSpace::Unspecified)
+    {
+        picture.SetColorSpace(colorSpace);
+    }
+
+    const AVColorTransferCharacteristic transfer = parameters->color_trc;
     if (transfer >= AVCOL_TRC_RESERVED0 && transfer <= AVCOL_TRC_ARIB_STD_B67)
     {
         picture.SetColorTransferCharacteristic(static_cast<ColorTransferCharacteristic>(transfer));
+    }
+    if (parameters->color_range == AVCOL_RANGE_JPEG)
+    {
+        picture.SetFlags(PictureFlags::FullRange);
     }
 }
 

@@ -1,6 +1,9 @@
 #include "Webp.h"
+
+#if HAVE_WEBP
 #include <webp/decode.h>
 #include <webp/encode.h>
+#endif
 
 namespace Immortal
 {

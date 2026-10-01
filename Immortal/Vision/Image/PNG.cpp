@@ -158,7 +158,11 @@ CodecError PNGCodec::Decode(const CodedFrame &codedFrame)
 	{
 		if (!hasTransparentColor && !hasAlpha)
 		{
-			png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+			// libpng expects the filler in the sample's native bit depth.  Using
+			// 0xFF for a 16-bit image produces an alpha of 255/65535, making
+			// otherwise opaque photographs appear almost completely transparent.
+			const png_uint_32 opaqueFiller = bitDepth == 16 ? 0xFFFFu : 0xFFu;
+			png_set_filler(png, opaqueFiller, PNG_FILLER_AFTER);
 		}
 	}
 
