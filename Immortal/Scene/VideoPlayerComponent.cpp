@@ -3396,34 +3396,29 @@ Picture VideoPlayerComponent::GetLivePicture()
 	player->PopPicture();
 
 	int framedrop = vs.framedrop;
-	// Once demux reaches EOF, every remaining queued picture is part of the
-	// visible tail. Dropping late frames here makes playback jump from the last
-	// presented timestamp straight to the declared duration.
-	bool canDrop = !vs.eof.load(std::memory_order_acquire) &&
-		(framedrop > 0 || (framedrop < 0 && vs.avSyncType != FfplayAvSyncType::VideoMaster));
-	if (canDrop)
+	// Retain the visible EOF tail at normal speed. Faster playback may need
+	// several decoded frames per UI refresh, including video-only streams.
+	bool canDrop = playbackRate > 1.0 ||
+		(!vs.eof.load(std::memory_order_acquire) &&
+		 (framedrop > 0 || (framedrop < 0 && vs.avSyncType != FfplayAvSyncType::VideoMaster)));
+	for (int dropped = 0; canDrop && dropped < 128; ++dropped)
 	{
 		Picture next = player->GetPicture();
-		if (next)
-		{
-			int64_t  nextTs = next.GetTimestamp();
-			Rational nextTb = next.GetTimebase();
-			double   nextPts = (nextTb.denominator != 0) ? (double)nextTs * nextTb.Normalize() : NAN;
-			double   nextDur = VpDuration(picPts, nextPts, vs.maxFrameDuration, fallbackDur);
-			double   nowAfter = SteadyTimeSeconds();
-			if (nowAfter > videoFrameTimer + nextDur)
-			{
-				vs.frameDropsLate++;
-				picture = next;
-				picPts = nextPts;
+		if (!next) break;
+		int64_t  nextTs = next.GetTimestamp();
+		Rational nextTb = next.GetTimebase();
+		double   nextPts = (nextTb.denominator != 0) ? (double)nextTs * nextTb.Normalize() : NAN;
+		double   nextDur = VpDuration(picPts, nextPts, vs.maxFrameDuration, fallbackDur) / playbackRate;
+		if (SteadyTimeSeconds() <= videoFrameTimer + nextDur) break;
 
-				videoLastDisplayedPts    = picPts;
-				SetClock(vs.vidclk, picPts, queueSerial);
-				SyncClockToSlave(vs.extclk, vs.vidclk);
-
-				player->PopPicture();
-			}
-		}
+		vs.frameDropsLate++;
+		videoFrameTimer += nextDur;
+		picture = next;
+		picPts = nextPts;
+		videoLastDisplayedPts = picPts;
+		SetClock(vs.vidclk, picPts, queueSerial);
+		SyncClockToSlave(vs.extclk, vs.vidclk);
+		player->PopPicture();
 	}
 
 	currentPicture = picture;
