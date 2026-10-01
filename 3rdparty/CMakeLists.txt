@@ -304,6 +304,32 @@ if (HAVE_FREETYPE)
             set(CMSDFGEN_RUNTIME "${IMGUI_DIR}/cmsdfgen.dll")
             if (EXISTS "${CMSDFGEN_RUNTIME}")
                 list(APPEND IMMORTAL_3RDPARTY_RUNTIME "${CMSDFGEN_RUNTIME}")
+
+                # cmsdfgen.dll is a prebuilt release DLL.  Its FreeType
+                # dependency chain is not represented by the static
+                # `freetype` target above, so stage its complete runtime
+                # bundle beside every executable as well.  In particular,
+                # Debug must use these release-named dependencies: mixing in
+                # zlibd/bz2d leaves LoadLibrary() failing with ERROR_MOD_NOT_FOUND.
+                set(CMSDFGEN_RUNTIME_BUNDLE_DIR
+                    "${IMGUI_DIR}/examples/example_win32_directx11")
+                foreach(CMSDFGEN_RUNTIME_DEPENDENCY IN ITEMS
+                        freetype.dll
+                        libpng16.dll
+                        zlib1.dll
+                        bz2.dll
+                        brotlidec.dll
+                        brotlicommon.dll)
+                    set(CMSDFGEN_RUNTIME_DEPENDENCY_PATH
+                        "${CMSDFGEN_RUNTIME_BUNDLE_DIR}/${CMSDFGEN_RUNTIME_DEPENDENCY}")
+                    if (EXISTS "${CMSDFGEN_RUNTIME_DEPENDENCY_PATH}")
+                        list(APPEND IMMORTAL_3RDPARTY_RUNTIME
+                            "${CMSDFGEN_RUNTIME_DEPENDENCY_PATH}")
+                    else()
+                        message(WARNING
+                            "CMsdfgen runtime dependency was not found: ${CMSDFGEN_RUNTIME_DEPENDENCY_PATH}")
+                    endif()
+                endforeach()
             else()
                 message(WARNING "CMsdfgen runtime was not found: ${CMSDFGEN_RUNTIME}")
             endif()
