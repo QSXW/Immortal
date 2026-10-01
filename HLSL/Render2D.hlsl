@@ -21,7 +21,6 @@ struct PSInput
 struct PSOutput
 {
     float4 color : SV_TARGET0;
-    uint2 pick : SV_TARGET1;
 };
 
 struct PushConstant
@@ -90,7 +89,5 @@ PSOutput PSMain(PSInput input)
     }
 
     output.color = result * input.color;
-    output.pick  = uint2(input.id, 0);
-
     return output;
 }

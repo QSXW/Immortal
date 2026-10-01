@@ -31,7 +31,6 @@ Render2D::Render2D() :
         },
         {
             Format::RGBA8,
-            Format::R32G32_UINT,
             Format::Depth24Stencil8
         }
     );
