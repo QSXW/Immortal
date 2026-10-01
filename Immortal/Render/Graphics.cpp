@@ -9,6 +9,13 @@
 #include <iterator>
 #include <limits>
 
+#ifdef _WIN32
+#include "Graphics/D3D12/Device.h"
+#include "Graphics/D3D12/Texture.h"
+#include "Vision/Video/FFHardwareContext.h"
+#include <d3d12.h>
+#endif
+
 #include <filesystem>
 
 namespace Immortal
@@ -106,12 +113,15 @@ void Graphics::SetDevice(Instance *instance, Device *device)
 
 Instance *Graphics::GetInstance()
 {
-    return This->instance;
+    return This ? This->instance : nullptr;
 }
 
 Device *Graphics::GetDevice()
 {
-    return This->device;
+    // Hardware decoder probing may happen before the renderer has selected
+    // its device.  Returning null lets FFHardwareContext defer its cached
+    // adapter decision instead of dereferencing the uninitialized singleton.
+    return This ? This->device : nullptr;
 }
 
 const FileSystem::Path &Graphics::GetShaderAssetPath(ShaderBinaryType type)
@@ -215,6 +225,69 @@ Ref<Texture> Graphics::CreateTexture(const Picture &picture, AsyncComputeThread 
     }
 	return CreateTexture(format, width, height, picture.GetStride(0), picture.GetData(), asyncComputeThread);
 }
+
+#ifdef _WIN32
+Ref<Texture> Graphics::CreateTexture(const Picture &picture, size_t plane)
+{
+	if (!picture || picture.GetMemoryType() != Vision::PictureMemoryType::Device ||
+		!picture[0] || plane > 3 ||
+		!Graphics::GetDevice() || Graphics::GetDevice()->GetBackendAPI() != BackendAPI::D3D12)
+	{
+		return nullptr;
+	}
+
+	// FFHardwareContext has already created the plane Texture wrappers.  A
+	// Picture copy only carries raw data[] entries, so taking a Ref here keeps
+	// the same descriptor/resource alive and does not allocate another texture.
+    if (reinterpret_cast<uintptr_t>(picture[Vision::FFHardwareContext::D3D12FrameInfo::kTextureFrameTagIndex]) ==
+        Vision::FFHardwareContext::D3D12FrameInfo::kTextureFrameTag)
+    {
+        const uint32_t planeCount = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(
+            picture[Vision::FFHardwareContext::D3D12FrameInfo::kTextureFramePlaneCountIndex]));
+        return plane < planeCount && plane < Vision::FFHardwareContext::D3D12FrameInfo::kMaxResources && picture[plane]
+            ? Ref<Texture>{reinterpret_cast<Texture *>(picture[plane])}
+            : nullptr;
+    }
+
+	const Format format = picture.GetFormat();
+	const bool highBitDepth = format.IsType(Format::HightBitDepth);
+	const bool supportedFormat = format == Format::NV12 || format == Format::P010 ||
+		format == Format::P012 || format == Format::P016;
+	if (!supportedFormat)
+	{
+		return nullptr;
+	}
+
+	ID3D12Resource *nativeResource = reinterpret_cast<ID3D12Resource *>(picture[0]);
+	auto *graphicsDevice = dynamic_cast<D3D12::Device *>(Graphics::GetDevice());
+	if (!nativeResource || !graphicsDevice)
+	{
+		return nullptr;
+	}
+	const D3D12_RESOURCE_DESC desc = nativeResource->GetDesc();
+	const uint32_t arraySlice = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(picture[3]));
+	if (arraySlice >= desc.DepthOrArraySize || desc.MipLevels != 1)
+	{
+		return nullptr;
+	}
+
+	const Format planeFormat = plane == 0
+		? (highBitDepth ? Format::R16_UNORM : Format::R8_UNORM)
+		: (highBitDepth ? Format::R16G16_UNORM : Format::R8G8_UNORM);
+	const uint32_t planeWidth = plane == 0 ? picture.GetWidth() : (picture.GetWidth() + 1) / 2;
+	const uint32_t planeHeight = plane == 0 ? picture.GetHeight() : (picture.GetHeight() + 1) / 2;
+	Microsoft::WRL::ComPtr<ID3D12Resource> resource = nativeResource;
+	return Ref<Texture>{new D3D12::Texture(
+		graphicsDevice,
+		resource,
+		planeFormat,
+		planeWidth,
+		planeHeight,
+		static_cast<uint32_t>(plane),
+		arraySlice,
+		picture.GetIObject())};
+}
+#endif
 
 Ref<Texture> Graphics::CreateTexture(Format format, uint32_t width, uint32_t height, uint32_t stride, const void *data, AsyncComputeThread *asyncComputeThread, uint32_t mipLevels)
 {

@@ -40,6 +40,24 @@ static bool IsTypeless(DXGI_FORMAT format)
 	}
 }
 
+static bool IsVideoPlaneFormat(DXGI_FORMAT resourceFormat, DXGI_FORMAT viewFormat)
+{
+	if (resourceFormat == DXGI_FORMAT_NV12)
+	{
+		return viewFormat == DXGI_FORMAT_R8_UNORM || viewFormat == DXGI_FORMAT_R8G8_UNORM;
+	}
+	if (resourceFormat == DXGI_FORMAT_P010 || resourceFormat == DXGI_FORMAT_P016)
+	{
+		return viewFormat == DXGI_FORMAT_R16_UNORM || viewFormat == DXGI_FORMAT_R16G16_UNORM;
+	}
+	if (resourceFormat == DXGI_FORMAT_Y210 || resourceFormat == DXGI_FORMAT_Y216)
+	{
+		return viewFormat == DXGI_FORMAT_R16G16B16A16_UNORM ||
+			viewFormat == DXGI_FORMAT_R16G16B16A16_UINT;
+	}
+	return false;
+}
+
 TextureView::TextureView(
     Device *device,
     Texture *texture,
@@ -81,17 +99,70 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
 
 	descriptor = device->AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, &descriptorHeap, 2);
 
-    const D3D12_RESOURCE_DESC resourceDesc = texture->Handle()->GetDesc();
-    const uint32_t mip = GetBaseMipLevel();
-    const uint32_t mipCount = GetMipLevelCount();
-    const uint32_t firstLayer = GetBaseArrayLayer();
-    const uint32_t layerCount = GetArrayLayerCount();
+	const D3D12_RESOURCE_DESC resourceDesc = texture->Handle()->GetDesc();
+	if (resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ||
+		texture->IsLinearBufferView())
+	{
+		if (!HasViewUsage(GetUsage(), ViewUsage::ShaderRead))
+		{
+			return;
+		}
+
+		const uint64_t elementSize = texture->GetEngineFormat().GetTexelSize();
+		const uint64_t offset = texture->IsLinearBufferView()
+			? texture->GetLinearOffsetBytes()
+			: 0;
+		const uint64_t size = texture->IsLinearBufferView()
+			? texture->GetLinearSizeBytes()
+			: resourceDesc.Width;
+		if (!elementSize || offset % elementSize || size % elementSize ||
+			offset > resourceDesc.Width || size > resourceDesc.Width - offset)
+		{
+			LOG::ERR("D3D12 linear texture view has an invalid byte range");
+			return;
+		}
+
+		const uint64_t firstElement = offset / elementSize;
+		const uint64_t elementCount = size / elementSize;
+		if (firstElement > UINT32_MAX || elementCount > UINT32_MAX)
+		{
+			LOG::ERR("D3D12 linear texture view exceeds native element limits");
+			return;
+		}
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC bufferDesc{
+			.Format                  = static_cast<DXGI_FORMAT>(texture->GetEngineFormat()),
+			.ViewDimension           = D3D12_SRV_DIMENSION_BUFFER,
+			.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+			.Buffer                  = {
+				.FirstElement        = static_cast<UINT>(firstElement),
+				.NumElements         = static_cast<UINT>(elementCount),
+				.StructureByteStride = 0,
+				.Flags               = D3D12_BUFFER_SRV_FLAG_NONE,
+			},
+		};
+		device->CreateShaderResourceView(
+			*texture,
+			&bufferDesc,
+			descriptor[D3D12_DESCRIPTOR_RANGE_TYPE_SRV]);
+		AddSupportedUsage(ViewUsage::ShaderRead);
+		return;
+	}
+
+	const uint32_t mip = GetBaseMipLevel();
+	const uint32_t mipCount = GetMipLevelCount();
+	const uint32_t firstLayer = texture->IsExternalPlaneView()
+		? texture->GetViewArraySlice() + GetBaseArrayLayer()
+		: GetBaseArrayLayer();
+	const uint32_t layerCount = GetArrayLayerCount();
 	const DXGI_FORMAT srvFormat = GetShaderResourceFormat(GetFormat());
-	if (srvFormat != resourceDesc.Format && !IsTypeless(resourceDesc.Format))
+	const bool videoPlane = IsVideoPlaneFormat(resourceDesc.Format, srvFormat);
+	if (srvFormat != resourceDesc.Format && !IsTypeless(resourceDesc.Format) && !videoPlane)
 	{
 		LOG::ERR("D3D12 texture view format is incompatible with a non-typeless resource");
 		return;
 	}
+	const uint32_t planeSlice = videoPlane ? texture->GetViewPlaneSlice() : 0;
 
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{
 		.Format = srvFormat,
@@ -100,7 +171,7 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
         .Texture2D = {
             .MostDetailedMip = mip,
             .MipLevels = mipCount,
-            .PlaneSlice = 0,
+			.PlaneSlice = planeSlice,
             .ResourceMinLODClamp = 0,
         },
     };
@@ -153,7 +224,7 @@ TextureView::TextureView(Device *device, Texture *texture, const TextureViewDesc
             .MipLevels = mipCount,
             .FirstArraySlice = firstLayer,
             .ArraySize = layerCount,
-            .PlaneSlice = 0,
+			.PlaneSlice = planeSlice,
             .ResourceMinLODClamp = 0,
         };
     }

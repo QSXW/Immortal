@@ -47,7 +47,10 @@ Application::Application(BackendAPI graphicsBackendAPI, int deviceId, const std:
     window->SetEventCallback(std::bind(&Application::OnEvent, this, std::placeholders::_1));
 
     instance = Instance::CreateInstance(graphicsBackendAPI, window->GetType(), name.c_str());
-	device = instance->CreateDevice(deviceId == AUTO_DEVICE_ID ? 0 :deviceId);
+	// Keep the application's existing adapter selection. CUDA/D3D12 interop
+	// must match this device's LUID; it must not silently switch rendering to
+	// another vendor's adapter just to enable NVDEC.
+	device = instance->CreateDevice(deviceId == AUTO_DEVICE_ID ? 0 : deviceId);
     queue = device->CreateQueue(QueueType::Graphics);
 
 	Graphics::SetDevice(instance, device);

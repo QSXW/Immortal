@@ -42,6 +42,18 @@ public:
 
     }
 
+    // D3D12 can expose a decoder-owned linear buffer through a typed SRV.
+    // Other backends keep the default texture behaviour.
+    virtual bool IsLinearBufferView() const
+    {
+        return false;
+    }
+
+    virtual uint32_t GetLinearStrideBytes() const
+    {
+        return 0;
+    }
+
     const Format &GetFormat() const;
 
     const uint32_t &GetWidth() const;

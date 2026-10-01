@@ -111,6 +111,11 @@ public:
 
     static Ref<Texture> CreateTexture(const Picture &picture, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread());
 
+#ifdef _WIN32
+    // Wrap a D3D12 video surface plane without copying it into an engine-owned resource.
+    static Ref<Texture> CreateTexture(const Picture &picture, size_t plane);
+#endif
+
     static Ref<Texture> CreateTexture(Format format, uint32_t width, uint32_t height, uint32_t stride = 0, const void *data = nullptr, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread(), uint32_t mipLevels = 0);
 
     static Picture Transfer(const Ref<Texture> &texture, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread());

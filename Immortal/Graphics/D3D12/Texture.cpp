@@ -204,6 +204,135 @@ Texture::Texture(Device *device, const ComPtr<ID3D12Resource> &resource, D3D12_R
     ConstructShaderResourceView();
 }
 
+Texture::Texture(Device *device,
+	const ComPtr<ID3D12Resource> &resource,
+	Format _format,
+	uint32_t width,
+	uint32_t height,
+	uint32_t planeSlice,
+	uint32_t arraySlice,
+	IObject *keepAlive,
+	D3D12_RESOURCE_STATES state) :
+	Super{},
+	Resource{ resource, state },
+	NonDispatchableHandle{ device },
+	descriptor{},
+	uav{},
+	descriptorHeap{},
+	uavDescriptorHeap{},
+	externalKeepAlive{ keepAlive }
+{
+	const D3D12_RESOURCE_DESC resourceDesc = resource->GetDesc();
+	if (planeSlice > 1 || arraySlice >= resourceDesc.DepthOrArraySize || resourceDesc.MipLevels != 1)
+	{
+		return;
+	}
+
+	format = _format;
+	viewPlaneSlice = planeSlice;
+	viewArraySlice = arraySlice;
+	externalPlaneView = true;
+	SetMeta(_format, width, height, 1, 1);
+
+	// An NV12/P010 resource has two shader-visible planes. Keep the wrapper
+	// one-plane wide so existing descriptor bindings can consume each plane.
+	descriptor = device->AllocateDescriptor(
+		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+		&descriptorHeap,
+		1);
+	D3D12_SHADER_RESOURCE_VIEW_DESC view = {
+		.Format                  = format,
+		.ViewDimension           = resourceDesc.DepthOrArraySize > 1
+			? D3D12_SRV_DIMENSION_TEXTURE2DARRAY
+			: D3D12_SRV_DIMENSION_TEXTURE2D,
+		.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+		.Texture2D               = {
+			.MostDetailedMip     = 0,
+			.MipLevels           = 1,
+			.PlaneSlice          = planeSlice,
+			.ResourceMinLODClamp = 0,
+		},
+	};
+	if (view.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2DARRAY)
+	{
+		view.Texture2DArray = {
+			.MostDetailedMip     = 0,
+			.MipLevels           = 1,
+			.FirstArraySlice     = arraySlice,
+			.ArraySize           = 1,
+			.PlaneSlice          = planeSlice,
+			.ResourceMinLODClamp = 0,
+		};
+	}
+	device->CreateShaderResourceView(*this, &view, descriptor[0]);
+}
+
+Texture::Texture(Device *device,
+	const ComPtr<ID3D12Resource> &resource,
+	Format _format,
+	uint32_t width,
+	uint32_t height,
+	uint32_t strideBytes,
+	uint64_t offsetBytes,
+	uint64_t sizeBytes,
+	D3D12_RESOURCE_STATES state) :
+	Super{},
+	Resource{ resource, state },
+	NonDispatchableHandle{ device },
+	descriptor{},
+	uav{},
+	descriptorHeap{},
+	uavDescriptorHeap{}
+{
+	if (!resource || !device || resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+		_format == Format::None || !_format.GetTexelSize() ||
+		offsetBytes > resource->GetDesc().Width ||
+		sizeBytes > resource->GetDesc().Width - offsetBytes ||
+		offsetBytes % _format.GetTexelSize() != 0 ||
+		sizeBytes % _format.GetTexelSize() != 0 || !sizeBytes)
+	{
+		return;
+	}
+
+	format = static_cast<DXGI_FORMAT>(_format);
+	// This resource is written by CUDA and can be wrapped by multiple logical
+	// plane views. Keep it in COMMON and rely on queue fence ordering plus
+	// implicit COMMON->SRV promotion; emitting one transition per plane would
+	// transition the same underlying buffer twice with stale before-states.
+	externalPlaneView = true;
+	linearBufferView = true;
+	linearStrideBytes = strideBytes;
+	linearOffsetBytes = offsetBytes;
+	linearSizeBytes = sizeBytes;
+	SetMeta(_format, width, height, 1, 1);
+
+	const uint64_t elementSize = static_cast<uint64_t>(_format.GetTexelSize());
+	const uint64_t firstElement = offsetBytes / elementSize;
+	const uint64_t elementCount = sizeBytes / elementSize;
+	if (firstElement > UINT32_MAX || elementCount > UINT32_MAX)
+	{
+		linearBufferView = false;
+		return;
+	}
+
+	descriptor = device->AllocateDescriptor(
+		D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+		&descriptorHeap,
+		1);
+	D3D12_SHADER_RESOURCE_VIEW_DESC view = {
+		.Format                  = format,
+		.ViewDimension           = D3D12_SRV_DIMENSION_BUFFER,
+		.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+		.Buffer                  = {
+			.FirstElement        = static_cast<UINT>(firstElement),
+			.NumElements         = static_cast<UINT>(elementCount),
+			.StructureByteStride = 0,
+			.Flags               = D3D12_BUFFER_SRV_FLAG_NONE,
+		},
+	};
+	device->CreateShaderResourceView(*this, &view, descriptor[0]);
+}
+
 Texture::~Texture()
 {
 	uint32_t mipLevels = GetMipLevels();

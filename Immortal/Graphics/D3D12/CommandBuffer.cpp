@@ -781,6 +781,15 @@ void CommandBuffer::CopyImageToBuffer(SuperBuffer *_buffer, SuperTexture *_textu
 		.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
 	    .SubresourceIndex = subresource
 	};
+	if (texture->IsExternalPlaneView())
+	{
+		const D3D12_RESOURCE_DESC resourceDesc = texture->Handle()->GetDesc();
+		const UINT mipLevels = std::max<UINT>(1, resourceDesc.MipLevels);
+		const UINT arraySize = std::max<UINT>(1, resourceDesc.DepthOrArraySize);
+		srcLocation.SubresourceIndex =
+			texture->GetViewArraySlice() * mipLevels +
+			texture->GetViewPlaneSlice() * mipLevels * arraySize + subresource;
+	}
 
 	const D3D12_RESOURCE_STATES previousState = SanitizeResourceStateForCommandList(texture->GetState(), commandListType);
 	if (previousState != D3D12_RESOURCE_STATE_COPY_SOURCE)
@@ -859,7 +868,19 @@ void CommandBuffer::CopyPlatformSpecificSubresource(SuperTexture *dst, uint32_t 
 	commandList.ResourceBarrier(toCopy, toCopyCount);
 	texture->SetState(D3D12_RESOURCE_STATE_COPY_DEST);
 
-	commandList.CopyTextureRegion(&dstLocation, 0, 0, 0, &srcLocation, nullptr);
+	// A D3D12VA decode surface is sized to the coded frame extent, which may
+	// be larger than its visible extent after SPS/conformance-window cropping.
+	// The destination plane texture represents only the visible area, so a
+	// null source box would try to copy the padded coded surface into it.
+	const D3D12_BOX sourceBox = {
+		.left   = 0,
+		.top    = 0,
+		.front  = 0,
+		.right  = texture->GetWidth(),
+		.bottom = texture->GetHeight(),
+		.back   = 1,
+	};
+	commandList.CopyTextureRegion(&dstLocation, 0, 0, 0, &srcLocation, &sourceBox);
 
 	Barrier<Transition> toCommon[] = {
 		{ srcLocation.pResource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON, srcSubresource },
@@ -1019,6 +1040,13 @@ void CommandBuffer::DispatchGraph(const DispatchGraphDescription *pDesc)
 void CommandBuffer::SetImageLayout(SuperTexture *_texture, ImageLayout layout, PipelineStage from, PipelineStage to, const SubresourceRange *pSubresourceRange)
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
+	// D3D12VA surfaces are owned by FFmpeg and remain in COMMON. They are
+	// read through implicit COMMON->SRV promotion after the queue fence; do
+	// not emit per-plane barriers for multiple wrappers of the same resource.
+	if (texture && texture->IsExternalPlaneView())
+	{
+		return;
+	}
 	D3D12_RESOURCE_STATES oldState = SanitizeResourceStateForCommandList(texture->GetState(), commandListType);
 	D3D12_RESOURCE_STATES newState = SanitizeResourceStateForCommandList(CAST(layout, commandListType, to), commandListType);
 
