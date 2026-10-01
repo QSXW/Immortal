@@ -2057,9 +2057,15 @@ public:
     struct Item
     {
         String text;
+        String shortcut;
+        ImTextureID icon = ImTextureID_Invalid;
         std::function<void()> callback;
         std::vector<Item> children;
         bool enabled = true;
+        std::function<bool()> selected;
+        ImVec2 submenuContentSize{};
+        // Optional content above the child rows; return true to close the menu.
+        std::function<bool(float)> drawSubmenuContent;
 
         Item() = default;
 
@@ -2067,7 +2073,8 @@ public:
             text{ value },
             callback{ std::move(valueCallback) },
             children{},
-            enabled{ true }
+            enabled{ true },
+            selected{}
         {
 
         }
@@ -2076,7 +2083,22 @@ public:
             text{ value },
             callback{ std::move(valueCallback) },
             children{},
-            enabled{ valueEnabled }
+            enabled{ valueEnabled },
+            selected{}
+        {
+
+        }
+
+        Item(
+            const String &value,
+            std::function<void()> valueCallback,
+            bool valueEnabled,
+            std::function<bool()> valueSelected) :
+            text{ value },
+            callback{ std::move(valueCallback) },
+            children{},
+            enabled{ valueEnabled },
+            selected{ std::move(valueSelected) }
         {
 
         }
@@ -2085,7 +2107,8 @@ public:
             text{ value },
             callback{},
             children{ childItems },
-            enabled{ true }
+            enabled{ true },
+            selected{}
         {
 
         }

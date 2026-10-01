@@ -35,6 +35,11 @@ constexpr float kRightClickMenuRounding = 8.f;
 constexpr float kRightClickItemRounding = 5.f;
 constexpr float kRightClickPad = 8.f;
 constexpr float kRightClickTextIndent = 12.f;
+constexpr float kRightClickSelectedIndicatorWidth = 3.f;
+constexpr float kRightClickSelectedIndicatorInsetX = 2.f;
+constexpr float kRightClickSelectedIndicatorInsetY = 5.f;
+constexpr float kRightClickIconSize = 18.f;
+constexpr float kRightClickIconColumn = kRightClickIconSize + 8.f;
 constexpr float kRightClickMinItemWidth = 220.f;
 constexpr float kRightClickMaxItemWidth = 284.f;
 constexpr float kRightClickItemHeight = 34.f;
@@ -42,6 +47,7 @@ constexpr float kRightClickShadowSize = 20.f;
 constexpr ImU32 kRightClickSepCol = IM_COL32(255, 255, 255, 18);
 constexpr ImU32 kRightClickBorderCol = IM_COL32(255, 255, 255, 24);
 constexpr ImU32 kRightClickActiveCol = IM_COL32(83, 128, 187, 150);
+constexpr ImU32 kRightClickSelectedAccentCol = IM_COL32(84, 158, 255, 255);
 constexpr ImU32 kRightClickAccentCol = IM_COL32(96, 165, 250, 255);
 constexpr ImU32 kRightClickShadowStartCol = IM_COL32(0, 0, 0, 126);
 constexpr ImU32 kRightClickShadowEndCol = IM_COL32(0, 0, 0, 0);
@@ -97,19 +103,24 @@ float RightClickPopupItemWidth(const std::vector<WRightClickPopup::Item> &items)
 {
 	float widestText = 0.0f;
 	bool hasSubmenu = false;
+	bool hasIcon = false;
 	for (const auto &item : items)
 	{
 		if (item.text.empty())
 		{
 			continue;
 		}
-		widestText = std::max(widestText, ImGui::CalcTextSize(item.text.c_str()).x);
-		hasSubmenu |= !item.children.empty();
+		const float shortcutWidth = item.shortcut.empty() ? 0.0f :
+			ImGui::CalcTextSize(item.shortcut.c_str()).x + kRightClickPad * 2.0f;
+		widestText = std::max(widestText, ImGui::CalcTextSize(item.text.c_str()).x + shortcutWidth);
+		hasSubmenu |= !item.children.empty() || bool(item.drawSubmenuContent);
+		hasIcon |= item.icon != ImTextureID_Invalid;
 	}
 
 	const float submenuSpace = hasSubmenu ? 24.0f : 0.0f;
+	const float iconSpace = hasIcon ? kRightClickIconColumn : 0.0f;
 	return std::clamp(
-		widestText + kRightClickTextIndent + kRightClickPad + submenuSpace,
+		widestText + kRightClickTextIndent + iconSpace + kRightClickPad + submenuSpace,
 		kRightClickMinItemWidth,
 		kRightClickMaxItemWidth);
 }
@@ -141,8 +152,13 @@ WRightClickPopup::Item TranslateRightClickPopupItem(const WRightClickPopup::Item
 {
 	WRightClickPopup::Item translated;
 	translated.text = item.text.empty() ? item.text : Translator::Translate(item.text);
+	translated.shortcut = item.shortcut;
+	translated.icon = item.icon;
 	translated.callback = item.callback;
 	translated.enabled = item.enabled;
+	translated.selected = item.selected;
+	translated.submenuContentSize = item.submenuContentSize;
+	translated.drawSubmenuContent = item.drawSubmenuContent;
 	translated.children.reserve(item.children.size());
 	for (const auto &child : item.children)
 	{
@@ -157,10 +173,15 @@ bool DrawRightClickPopupItems(
 	ImU32 textF,
 	ImU32 hoverF,
 	ImU32 activeF,
+	ImU32 selectedAccentF,
 	ImGuiWindowFlags windowFlags)
 {
 	bool activated = false;
 	const float lineHeight = ImGui::GetTextLineHeight();
+	const bool hasIcons = std::any_of(items.begin(), items.end(), [](const WRightClickPopup::Item &item) {
+		return item.icon != ImTextureID_Invalid;
+	});
+	const float textIndent = kRightClickTextIndent + (hasIcons ? kRightClickIconColumn : 0.0f);
 	for (const auto &item : items)
 	{
 		ImGuiWindow *window = ImGui::GetCurrentWindow();
@@ -179,7 +200,8 @@ bool DrawRightClickPopupItems(
 
 		ImGui::PushID(&item);
 		const ImGuiID rowId = window->GetID("##row");
-		const bool hasChildren = !item.children.empty();
+		const bool hasChildren = !item.children.empty() || bool(item.drawSubmenuContent);
+		const bool itemSelected = item.selected && item.selected();
 		const ImGuiID submenuId = hasChildren ? window->GetID("##submenu") : 0;
 		const bool submenuOpen = hasChildren && ImGui::IsPopupOpen(submenuId, 0);
 		const ImVec2 pos = window->DC.CursorPos;
@@ -201,7 +223,9 @@ bool DrawRightClickPopupItems(
 			 ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)));
 		const bool pressed = buttonPressed || (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Left));
 		const bool rowActive = hovered || submenuOpen;
-		const ImU32 rowColor = held ? activeF : (rowActive ? hoverF : IM_COL32(0, 0, 0, 0));
+		const ImU32 rowColor = held
+			? activeF
+			: (rowActive ? hoverF : IM_COL32(0, 0, 0, 0));
 		window->DrawList->AddRectFilled(bb.Min, bb.Max, rowColor, kRightClickItemRounding);
 		if (held)
 		{
@@ -215,7 +239,54 @@ bool DrawRightClickPopupItems(
 		const float textY = bb.Min.y + ImMax(0.f, (kRightClickItemHeight - lineHeight) * 0.5f);
 		window->DrawList->PushClipRect(bb.Min, bb.Max, true);
 		const ImU32 itemTextColor = item.enabled ? textF : ImGui::GetColorU32(ImGuiCol_TextDisabled);
-		window->DrawList->AddText(ImVec2(bb.Min.x + kRightClickTextIndent, textY), itemTextColor, item.text.c_str());
+		if (item.icon != ImTextureID_Invalid)
+		{
+			const float iconSize = ImMin(kRightClickIconSize, bb.GetHeight() - 8.0f);
+			const ImVec2 iconMin{
+				bb.Min.x + kRightClickTextIndent,
+				bb.Min.y + (bb.GetHeight() - iconSize) * 0.5f
+			};
+			window->DrawList->AddImage(
+				item.icon,
+				iconMin,
+				iconMin + ImVec2{ iconSize, iconSize },
+				ImVec2{ 0.0f, 0.0f },
+				ImVec2{ 1.0f, 1.0f },
+				item.enabled ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_TextDisabled));
+		}
+		if (itemSelected)
+		{
+			const ImVec2 indicatorMin{
+				bb.Min.x + kRightClickSelectedIndicatorInsetX,
+				bb.Min.y + kRightClickSelectedIndicatorInsetY
+			};
+			const ImVec2 indicatorMax{
+				indicatorMin.x + kRightClickSelectedIndicatorWidth,
+				bb.Max.y - kRightClickSelectedIndicatorInsetY
+			};
+			window->DrawList->AddRectFilled(
+				indicatorMin,
+				indicatorMax,
+				selectedAccentF,
+				kRightClickSelectedIndicatorWidth * 0.5f);
+		}
+		const float shortcutWidth = !hasChildren && !item.shortcut.empty() ?
+			ImGui::CalcTextSize(item.shortcut.c_str()).x : 0.0f;
+		if (shortcutWidth > 0.0f)
+		{
+			window->DrawList->PushClipRect(bb.Min,
+				ImVec2(bb.Max.x - shortcutWidth - kRightClickPad * 3.0f, bb.Max.y), true);
+		}
+		window->DrawList->AddText(ImVec2(bb.Min.x + textIndent, textY), itemTextColor, item.text.c_str());
+		if (shortcutWidth > 0.0f)
+		{
+			window->DrawList->PopClipRect();
+			ImVec4 shortcutColor = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+			shortcutColor.w *= ImGui::ColorConvertU32ToFloat4(textF).w;
+			window->DrawList->AddText(
+				ImVec2(bb.Max.x - kRightClickPad - shortcutWidth, textY),
+				ImGui::GetColorU32(shortcutColor), item.shortcut.c_str());
+		}
 		if (hasChildren)
 		{
 			ImFont *arrowFont = Icon::Font ? Icon::Font : ImGui::GetFont();
@@ -232,7 +303,12 @@ bool DrawRightClickPopupItems(
 
 		if (hasChildren)
 		{
-			const ImVec2 submenuSize = RightClickPopupWindowSize(item.children);
+			ImVec2 submenuSize = RightClickPopupWindowSize(item.children);
+			if (item.drawSubmenuContent)
+			{
+				submenuSize.x = ImMax(submenuSize.x, item.submenuContentSize.x + kRightClickPad * 2.0f);
+				submenuSize.y += item.submenuContentSize.y;
+			}
 			if (hovered || pressed)
 			{
 				ImGui::OpenPopupEx(submenuId);
@@ -244,13 +320,23 @@ bool DrawRightClickPopupItems(
 			}
 			if (ImGui::BeginPopupEx(submenuId, windowFlags))
 			{
-				if (DrawRightClickPopupItems(
+				bool submenuActivated = false;
+				if (item.drawSubmenuContent)
+				{
+					StyleVarStack<float> contentAlpha{
+						{ ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * ImGui::ColorConvertU32ToFloat4(textF).w },
+					};
+					submenuActivated = item.drawSubmenuContent(submenuSize.x - kRightClickPad * 2.0f);
+				}
+				submenuActivated |= DrawRightClickPopupItems(
 					item.children,
 					submenuSize.x - kRightClickPad * 2.0f,
 					textF,
 					hoverF,
 					activeF,
-					windowFlags))
+					selectedAccentF,
+					windowFlags);
+				if (submenuActivated)
 				{
 					activated = true;
 					ImGui::CloseCurrentPopup();
@@ -554,6 +640,7 @@ bool WRightClickPopup::DrawForOwner(ImGuiID ownerForGate)
 	const ImU32 textF = mulAlpha(color, fade);
 	const ImU32 hoverF = mulAlpha(hoveredColor, fade);
 	const ImU32 activeF = mulAlpha(kRightClickActiveCol, fade);
+	const ImU32 selectedAccentF = mulAlpha(kRightClickSelectedAccentCol, fade);
 
 	StyleColorStack<uint32_t> styleColorStack{
 	    { ImGuiCol_PopupBg, popupBgF },
@@ -609,6 +696,7 @@ bool WRightClickPopup::DrawForOwner(ImGuiID ownerForGate)
 				textF,
 				hoverF,
 				activeF,
+				selectedAccentF,
 				windowFlags))
 			{
 				CloseCurrentPopup();
