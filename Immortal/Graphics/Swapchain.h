@@ -23,8 +23,33 @@ public:
 
     virtual RenderTarget *GetCurrentRenderTarget() = 0;
 
+    virtual bool SetHDRMode(SwapchainHDRMode value)
+    {
+        hdrMode = value;
+        return value != SwapchainHDRMode::Enabled;
+    }
+
+    virtual bool SupportsHDR() const
+    {
+        return false;
+    }
+
+    bool IsHDR() const
+    {
+        return hdr;
+    }
+
+    SwapchainHDRMode GetHDRMode() const
+    {
+        return hdrMode;
+    }
+
 protected:
     SwapchainMode mode = SwapchainMode::None;
+
+    bool hdr = false;
+
+    SwapchainHDRMode hdrMode = SwapchainHDRMode::Disabled;
 };
 
 using SuperSwapchain = Swapchain;

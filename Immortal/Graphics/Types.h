@@ -26,6 +26,13 @@ enum class SwapchainMode
     VerticalSync = 1,
 };
 
+enum class SwapchainHDRMode
+{
+    Automatic = 0,
+    Disabled  = 1,
+    Enabled   = 2,
+};
+
 enum class PhysicalDeviceType
 {
     Software,

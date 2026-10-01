@@ -85,8 +85,9 @@ public:
      * @param format      The render target format of the swapchain
      * @param bufferCount The number of the back buffer
      * @param mode         VerticalSync or None
+     * @param hdrMode     Automatic, forced SDR, or forced HDR presentation
      */
-    virtual Swapchain *CreateSwapchain(Queue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode) = 0;
+    virtual Swapchain *CreateSwapchain(Queue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode hdrMode = SwapchainHDRMode::Disabled) = 0;
 
     /**
      * @brief Create a sampler

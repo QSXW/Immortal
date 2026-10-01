@@ -837,7 +837,7 @@ static void ImGui_ImplImmortal_CreateWindow(ImGuiViewport *viewport)
 #endif
 
     vd->window    = Window::CreateInstance(viewport->PlatformHandle, type);
-    vd->swapchain = bd->device->CreateSwapchain(bd->queue, vd->window, Format::BGRA8, bd->swapchainBufferCount, SwapchainMode::VerticalSync);
+    vd->swapchain = bd->device->CreateSwapchain(bd->queue, vd->window, Format::BGRA8, bd->swapchainBufferCount, SwapchainMode::VerticalSync, SwapchainHDRMode::Disabled);
     vd->gpuEvent  = bd->device->CreateGPUEvent();
     for (uint32_t i = 0; i < bd->swapchainBufferCount; i++)
     {

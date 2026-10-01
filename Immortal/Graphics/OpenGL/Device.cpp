@@ -88,7 +88,7 @@ SuperCommandBuffer *Device::CreateCommandBuffer(QueueType type)
 	return new CommandBuffer{};
 }
 
-SuperSwapchain *Device::CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)
+SuperSwapchain *Device::CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode /*hdrMode*/)
 {
 	if (!loaded)
 	{

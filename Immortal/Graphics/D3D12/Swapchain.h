@@ -39,9 +39,9 @@ public:
 public:
     Swapchain();
 
-    Swapchain(Device *device, Queue *queue, Window *window, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode = SwapchainMode::None);
+    Swapchain(Device *device, Queue *queue, Window *window, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode, SwapchainHDRMode hdrMode, bool enableHDR);
 
-    Swapchain(Device *device, Queue *queue, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode);
+    Swapchain(Device *device, Queue *queue, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode, SwapchainHDRMode hdrMode, bool enableHDR);
 
     virtual ~Swapchain() override;
 
@@ -50,6 +50,13 @@ public:
     virtual void Resize(uint32_t width, uint32_t height) override;
 
     virtual SuperRenderTarget *GetCurrentRenderTarget() override;
+
+    virtual bool SetHDRMode(SwapchainHDRMode value) override;
+
+    virtual bool SupportsHDR() const override
+    {
+        return true;
+    }
 
     void CreateRenderTarget();
 
@@ -132,12 +139,23 @@ public:
     {
         NonDispatchableHandle::Swap(other);
         std::swap(mode,          other.mode         );
+        std::swap(hdr,           other.hdr          );
+        std::swap(hdrMode,       other.hdrMode      );
         std::swap(renderTargets, other.renderTargets);
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+        std::swap(memoryProfileBackBufferTokens, other.memoryProfileBackBufferTokens);
+#endif
         std::swap(bufferIndex,   other.bufferIndex  );
     }
 
 protected:
+    bool IsSystemHDREnabled() const;
+
     std::vector<URef<RenderTarget>> renderTargets;
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+    std::vector<uint64_t> memoryProfileBackBufferTokens;
+#endif
 
     uint32_t bufferIndex = 0;
 };

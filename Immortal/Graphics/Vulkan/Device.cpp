@@ -371,7 +371,7 @@ SuperQueryPool *Device::CreateQueryPool(QueryType type, uint32_t count)
     return new QueryPool{ this, type, count };
 }
 
-SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)
+SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode /*hdrMode*/)
 {
     VkExtent2D extent = {
         .width  = window->GetWidth(),

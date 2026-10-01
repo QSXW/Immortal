@@ -15,6 +15,7 @@
 #include "Shader.h"
 #include "Pipeline.h"
 #include "Instance.h"
+#include "Graphics/Window.h"
 #include <filesystem>
 #include <dxgidebug.h>
 #include <fstream>
@@ -22,6 +23,9 @@
 namespace Immortal
 {
 namespace D3D12
+{
+
+namespace
 {
 
 constexpr uint32_t kMaxTexture2DDimension = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
@@ -54,6 +58,74 @@ void LogRejectedTexture2D(
 		kMaxTexture2DDimension,
 		kMaxTexture2DMipLevels,
 		kMaxTexture2DArrayLayers);
+}
+
+bool IsHDRDesktopColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
+{
+	return colorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+	       colorSpace == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
+}
+
+bool IsHDREnabledForWindow(IDXGIFactory4 *factory, Window *window)
+{
+	if (!factory || !window)
+	{
+		return false;
+	}
+
+	HWND hWnd = (HWND)window->GetBackendHandle();
+	HMONITOR targetMonitor = ::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+	if (!targetMonitor)
+	{
+		return false;
+	}
+
+	for (UINT adapterIndex = 0; ; ++adapterIndex)
+	{
+		ComPtr<IDXGIAdapter1> adapter;
+		HRESULT result = factory->EnumAdapters1(adapterIndex, adapter.ReleaseAndGetAddressOf());
+		if (result == DXGI_ERROR_NOT_FOUND)
+		{
+			break;
+		}
+		if (FAILED(result))
+		{
+			continue;
+		}
+
+		for (UINT outputIndex = 0; ; ++outputIndex)
+		{
+			ComPtr<IDXGIOutput> output;
+			result = adapter->EnumOutputs(outputIndex, output.ReleaseAndGetAddressOf());
+			if (result == DXGI_ERROR_NOT_FOUND)
+			{
+				break;
+			}
+			if (FAILED(result))
+			{
+				continue;
+			}
+
+			DXGI_OUTPUT_DESC outputDesc{};
+			if (FAILED(output->GetDesc(&outputDesc)) || outputDesc.Monitor != targetMonitor)
+			{
+				continue;
+			}
+
+			ComPtr<IDXGIOutput6> output6;
+			if (FAILED(output.As(&output6)))
+			{
+				return false;
+			}
+
+			DXGI_OUTPUT_DESC1 outputDesc1{};
+			return SUCCEEDED(output6->GetDesc1(&outputDesc1)) && IsHDRDesktopColorSpace(outputDesc1.ColorSpace);
+		}
+	}
+
+	return false;
+}
+
 }
 
 D3D12_COMMAND_LIST_TYPE CAST(QueueType type)
@@ -177,13 +249,17 @@ BackendAPI Device::GetBackendAPI()
 	return BackendAPI::D3D12;
 }
 
-SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)
+SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode hdrMode)
 {
 	Queue *queue = InterpretAs<Queue>(_queue);
+	const bool systemHDREnabled = IsHDREnabledForWindow(GetDXGIFactory(), window);
+	const bool hdrEnabled = hdrMode == SwapchainHDRMode::Enabled ||
+	                        (hdrMode == SwapchainHDRMode::Automatic && systemHDREnabled);
+	const Format swapchainFormat = hdrEnabled ? Format{ Format::R16G16B16A16_SFLOAT } : format;
 	DXGI_SWAP_CHAIN_DESC1 swapchainDesc = {
 	    .Width       = window->GetWidth(),
 	    .Height      = window->GetHeight(),
-	    .Format      = format,
+	    .Format      = static_cast<DXGI_FORMAT>(swapchainFormat),
 	    .Stereo      = FALSE,
 	    .SampleDesc  = {.Count = 1, .Quality = 0},
 	    .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -194,7 +270,25 @@ SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Form
 	    .Flags       = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH,
 	};
 
-	auto swapchain = new Swapchain{ this, queue, window, swapchainDesc, mode };
+	if (hdrEnabled)
+	{
+		LOG::INFO(
+		    "Creating an FP16 scRGB swapchain (HDR mode: {}).",
+		    hdrMode == SwapchainHDRMode::Enabled ? "forced" : "automatic");
+	}
+	else if (hdrMode == SwapchainHDRMode::Automatic)
+	{
+		LOG::INFO("Windows HDR is not active on the current display; creating an SDR {} swapchain.", format.GetString());
+	}
+
+	auto swapchain = new Swapchain{ this, queue, window, swapchainDesc, mode, hdrMode, hdrEnabled };
+	if (hdrEnabled && !swapchain->IsHDR())
+	{
+		LOG::WARN("The display does not support presenting the scRGB color space; falling back to SDR.");
+		delete swapchain;
+		swapchainDesc.Format = static_cast<DXGI_FORMAT>(format);
+		swapchain = new Swapchain{ this, queue, window, swapchainDesc, mode, hdrMode, false };
+	}
 
 	return swapchain;
 }

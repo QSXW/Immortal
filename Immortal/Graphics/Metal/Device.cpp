@@ -75,7 +75,7 @@ BackendAPI Device::GetBackendAPI()
 	return BackendAPI::Metal;
 }
 
-SuperSwapchain *Device::CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)
+SuperSwapchain *Device::CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode /*hdrMode*/)
 {
 	return new Swapchain{ this, InterpretAs<Queue>(queue), window, format, bufferCount, mode };
 }
