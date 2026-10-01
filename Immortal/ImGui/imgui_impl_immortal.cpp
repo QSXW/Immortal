@@ -121,6 +121,7 @@ struct ImGui_ImplImmortal_ViewportData
         syncPoint{},
         NumFramesInFlight{ bufferCount },
         FrameIndex{},
+		frameReady{ false },
 	    frameCtx{}
     {
 		frameCtx = new ImGui_ImplImmortal_FrameContext[NumFramesInFlight];
@@ -139,6 +140,7 @@ struct ImGui_ImplImmortal_ViewportData
     uint32_t                                              syncPoint;
     uint32_t                                              NumFramesInFlight;
     uint32_t                                              FrameIndex;
+	bool                                                  frameReady;
 	ImGui_ImplImmortal_FrameContext                      *frameCtx;
 };
 
@@ -863,9 +865,19 @@ static void ImGui_ImplImmortal_RenderWindow(ImGuiViewport *viewport, void *rende
     ImGui_ImplImmortal_Data *bd = ImGui_ImplImmortal_GetBackendData();
     if (ImGui_ImplImmortal_ViewportData *vd = (ImGui_ImplImmortal_ViewportData *) viewport->RendererUserData)
     {
+		vd->frameReady = false;
         vd->swapchain->PrepareNextFrame();
 
-        vd->gpuEvent->Wait(vd->syncValues[vd->syncPoint], 0xffffff);
+		// D3D11 renders directly through one immediate context. Waiting here
+		// turns a slow timeline command list into a full UI stall when ImGui
+		// renders a detached platform viewport. Explicit command-buffer backends
+		// skip this viewport frame instead of waiting for an allocator; the main
+		// UI keeps pumping input and the last presented image stays visible.
+		if (bd->device->GetBackendAPI() != BackendAPI::D3D11 &&
+			vd->gpuEvent->GetCompletionValue() < vd->syncValues[vd->syncPoint])
+		{
+			return;
+		}
         CommandBuffer *commandBuffer = vd->commandBuffers[vd->syncPoint];
 
         const ClearValue clearValue = {};
@@ -879,6 +891,7 @@ static void ImGui_ImplImmortal_RenderWindow(ImGuiViewport *viewport, void *rende
 
         GPUEvent *gpuEvents[] = { vd->gpuEvent };
         bd->queue->Submit(&commandBuffer, 1, gpuEvents, 1, vd->swapchain);
+		vd->frameReady = true;
     }
 }
 
@@ -887,10 +900,15 @@ static void ImGui_ImplImmortal_SwapBuffers(ImGuiViewport *viewport, void *render
     ImGui_ImplImmortal_Data *bd = ImGui_ImplImmortal_GetBackendData();
     if (ImGui_ImplImmortal_ViewportData *vd = (ImGui_ImplImmortal_ViewportData *) viewport->RendererUserData)
     {
+		if (!vd->frameReady)
+		{
+			return;
+		}
         vd->syncValues[vd->syncPoint] = vd->gpuEvent->GetSyncPoint();
         SLROTATE(vd->syncPoint, vd->NumFramesInFlight);
 
         bd->queue->Present(vd->swapchain);
+		vd->frameReady = false;
     }
 }
 

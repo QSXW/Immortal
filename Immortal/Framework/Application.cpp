@@ -257,7 +257,6 @@ void Application::OnRender()
         return;
     }
 
-    Time::DeltaTime = timer.tick<Timer::Seconds>();
 	uint64_t syncValue = gpuEvent->GetSyncPoint() + 1;
 
     if (!runtime.minimized)
@@ -295,7 +294,26 @@ void Application::OnRender()
             fullscreenTransitionNeedsClear = false;
         }
 
-		gpuEvent->Wait(syncValues[syncPoint], kMaxTimeOut);
+		// D3D11 command buffers write directly to the immediate command stream.
+		// Reusing their wrapper does not reuse a D3D12/Vulkan command allocator,
+		// and forcing the UI to wait for an old D3D11 frame makes a slow timeline
+		// composite consume every UI slot. Keep submission live on D3D11; the
+		// runtime serializes resource updates and the timeline owns a separate
+		// completion fence for publishing its result.
+		const bool mustRetireCommandBuffer =
+			device->GetBackendAPI() != BackendAPI::D3D11;
+
+		// Never park the message pump behind a slow background compute pass on
+		// explicit-command-buffer backends. The command buffer in this slot is
+		// still owned by the GPU, so skip this render tick and let Run() process
+		// window events; the next tick resumes once its fence has completed.
+		if (mustRetireCommandBuffer &&
+			gpuEvent->GetCompletionValue() < syncValues[syncPoint])
+		{
+			rendering = false;
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+			return;
+		}
 		swapchain->PrepareNextFrame();
 		Graphics::SetRenderIndex(gpuEvent, syncValue);
 
@@ -307,6 +325,10 @@ void Application::OnRender()
 
     if (!runtime.minimized)
 	{
+		// Failed fence polls do not produce an ImGui frame.  Advancing this
+		// clock for them makes UI animations use only the final retry interval
+		// instead of the elapsed time between rendered frames.
+		Time::DeltaTime = timer.tick<Timer::Seconds>();
 		gui->Begin();
 		gui->Render();
 		gui->End();
@@ -365,6 +387,9 @@ void Application::OnRender()
     }
     else
     {
+		// Keep the timer baseline current while rendering is suspended so the
+		// first frame after restoring the window does not absorb the pause.
+		Time::DeltaTime = timer.tick<Timer::Seconds>();
 		std::this_thread::sleep_for(std::chrono::duration(std::chrono::microseconds(16669)));
     }
 
