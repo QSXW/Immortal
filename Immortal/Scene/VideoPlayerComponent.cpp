@@ -3230,8 +3230,19 @@ Picture VideoPlayerComponent::GetLivePicture()
 	if (seekRequestActive)
 	{
 		Picture closestBeforeTarget;
+		// A timeline seek is driven from the editor UI thread. Decoders can
+		// occasionally expose a deep queue after a discontinuity; draining all
+		// of it here stalls the whole editor while audio keeps playing. Leave the
+		// seek request active and continue draining over later UI ticks instead.
+		constexpr size_t kMaximumSeekPicturesPerRefresh = 24;
+		size_t skippedPictures = 0;
 		while (picture && ComparePicturePts(picture, videoSeekTargetPts, videoSeekTargetTimebase) < 0)
 		{
+			if (skippedPictures >= kMaximumSeekPicturesPerRefresh)
+			{
+				return {};
+			}
+			++skippedPictures;
 			closestBeforeTarget = picture;
 			if (!videoSeekForceDecode)
 			{
