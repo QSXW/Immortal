@@ -16,7 +16,7 @@ bool BicubicConvolutionInterpolate(Picture &dst, const Picture &src);
 
 bool NearestInterpolate(Picture &dst, const Picture &src);
 
-void ScaleTo8Bits(Picture &dst, const Picture &src);
+bool ScaleTo8Bits(Picture &dst, const Picture &src);
 
 Picture RGBA8ToYUV420P(const Picture &src);
 

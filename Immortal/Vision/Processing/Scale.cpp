@@ -639,50 +639,124 @@ bool TScaleTo8Bits(uint8_t *dst, size_t dstStride, const uint16_t *src, size_t s
 	return true;
 }
 
-void ScaleTo8Bits(Picture &dst, const Picture &src)
+static bool Get8BitScaleFormat(Format source, Format &destination, int &shift)
 {
-	auto &format = src.GetFormat();
-	if (!format.IsType(Format::HightBitDepth) && format != Format::R16G16B16A16_UNORM)
+	shift = 8;
+	if (source == Format::R16G16B16A16_UNORM || source == Format::R16G16B16A16_UINT)
 	{
-		return;
+		destination = Format::RGBA8;
+		return true;
 	}
 
-	int shift = 8;
-	if (format.IsType(Format::_10Bits))
+	if (source.IsType(Format::YUV) && !source.IsType(Format::YUYV))
 	{
-		shift = 2;
-	}
-	else if (format.IsType(Format::_12Bits))
-	{
-		shift = 4;
-	}
-	else if (format.IsType(Format::_16Bits))
-	{
-		shift = 8;
-	}
-
-	SamplingFactor factors[SamplingFactor::kMaxSublayer];
-	GetSamplingFactor(format, factors);
-
-	for (size_t i = 0; src.GetData(i); i++)
-	{
-		auto width  = src.GetWidth()  >> factors[i].x;
-		auto height = src.GetHeight() >> factors[i].y;
-	
-		width *= format.GetComponent();
-		for (size_t y = 0; y < height; y++)
+		if (source.IsType(Format::_10Bits))
 		{
-			auto dstStride = dst.GetStride(i);
-			auto srcStride = src.GetStride(i);
+			shift = 2;
+		}
+		else if (source.IsType(Format::_12Bits))
+		{
+			shift = 4;
+		}
 
-			uint8_t  *pDst = &(dst.GetData(i)[y * dstStride]);
-			uint16_t *pSrc = (uint16_t *)(&(src.GetData(i)[y * srcStride]));
-			for (size_t x = 0; x < width; x++)
-			{
-				pDst[x] = pSrc[x] >> shift;
-			}
+		if (source == Format::YUV420P10 || source == Format::YUV420P12 || source == Format::YUV420P16)
+		{
+			destination = Format::YUV420P;
+			return true;
+		}
+		if (source == Format::YUV422P10 || source == Format::YUV422P12 || source == Format::YUV422P16)
+		{
+			destination = Format::YUV422P;
+			return true;
+		}
+		if (source == Format::YUV444P10 || source == Format::YUV444P12 || source == Format::YUV444P16)
+		{
+			destination = Format::YUV444P;
+			return true;
+		}
+		if (source == Format::P010 || source == Format::P012 || source == Format::P016)
+		{
+			destination = Format::NV12;
+			return true;
 		}
 	}
+
+	return false;
+}
+
+bool ScaleTo8Bits(Picture &dst, const Picture &src)
+{
+	if (!dst || !src ||
+		dst.GetWidth() == 0 || dst.GetHeight() == 0 ||
+		src.GetWidth() == 0 || src.GetHeight() == 0 ||
+		dst.GetWidth() != src.GetWidth() || dst.GetHeight() != src.GetHeight() ||
+		dst.GetMemoryType() != PictureMemoryType::System ||
+		src.GetMemoryType() != PictureMemoryType::System)
+	{
+		return false;
+	}
+
+	const Format format = src.GetFormat();
+	Format destination;
+	int shift = 0;
+	if (!Get8BitScaleFormat(format, destination, shift) || dst.GetFormat() != destination)
+	{
+		return false;
+	}
+
+	SamplingFactor factors[SamplingFactor::kMaxSublayer] = {};
+	GetSamplingFactor(format, factors);
+	const size_t planeCount = format.IsType(Format::NV) ? 2 : (format.IsType(Format::YUV) ? 3 : 1);
+	uint32_t planeWidths[SamplingFactor::kMaxSublayer] = {};
+	uint32_t planeHeights[SamplingFactor::kMaxSublayer] = {};
+
+	for (size_t i = 0; i < planeCount; ++i)
+	{
+		if (!GetScalePlaneDimensions(src.GetWidth(), src.GetHeight(), factors[i], planeWidths[i], planeHeights[i]))
+		{
+			return false;
+		}
+
+		const bool rgba = !format.IsType(Format::YUV);
+		const bool interleavedChroma = format.IsType(Format::NV) && i == 1;
+		const bool valid = rgba
+			? (TScalePlaneLayoutIsValid<uint8_t, 3, 4>(dst.GetData(i), dst.GetStride(i), planeWidths[i], planeHeights[i]) &&
+			   TScalePlaneLayoutIsValid<uint16_t, 3, 4>((const uint16_t *)src.GetData(i), src.GetStride(i), planeWidths[i], planeHeights[i]))
+			: (interleavedChroma
+				? (TScalePlaneLayoutIsValid<uint8_t, 1, 2>(dst.GetData(i), dst.GetStride(i), planeWidths[i], planeHeights[i]) &&
+				   TScalePlaneLayoutIsValid<uint16_t, 1, 2>((const uint16_t *)src.GetData(i), src.GetStride(i), planeWidths[i], planeHeights[i]))
+				: (TScalePlaneLayoutIsValid<uint8_t>(dst.GetData(i), dst.GetStride(i), planeWidths[i], planeHeights[i]) &&
+				   TScalePlaneLayoutIsValid<uint16_t>((const uint16_t *)src.GetData(i), src.GetStride(i), planeWidths[i], planeHeights[i])));
+		if (!valid)
+		{
+			return false;
+		}
+	}
+
+	for (size_t i = 0; i < planeCount; ++i)
+	{
+		const bool rgba = !format.IsType(Format::YUV);
+		const bool interleavedChroma = format.IsType(Format::NV) && i == 1;
+		bool converted = false;
+		if (rgba)
+		{
+			converted = TScaleTo8Bits<4>(dst.GetData(i), dst.GetStride(i), (const uint16_t *)src.GetData(i), src.GetStride(i), planeWidths[i], planeHeights[i], shift);
+		}
+		else if (interleavedChroma)
+		{
+			converted = TScaleTo8Bits<2>(dst.GetData(i), dst.GetStride(i), (const uint16_t *)src.GetData(i), src.GetStride(i), planeWidths[i], planeHeights[i], shift);
+		}
+		else
+		{
+			converted = TScaleTo8Bits<1>(dst.GetData(i), dst.GetStride(i), (const uint16_t *)src.GetData(i), src.GetStride(i), planeWidths[i], planeHeights[i], shift);
+		}
+		if (!converted)
+		{
+			return false;
+		}
+	}
+
+	return true;
 }
 
 Picture RGBA8ToYUV420P(const Picture &picture)
