@@ -92,9 +92,9 @@ static inline VkShaderStageFlagBits CAST(ShaderStage stage)
         case ShaderStage::Geometry:
             return VK_SHADER_STAGE_GEOMETRY_BIT;
         case ShaderStage::TesselationEvaluation:
-            return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
-        case ShaderStage::TesselationControl:
             return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+        case ShaderStage::TesselationControl:
+            return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
         case ShaderStage::Compute:
             return VK_SHADER_STAGE_COMPUTE_BIT;
         default:
