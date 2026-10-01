@@ -75,6 +75,11 @@ public:
 		return bindDescriptorTypes;
     }
 
+    const std::vector<VkDescriptorSetLayoutBinding> &GetDescriptorBindings() const
+    {
+        return descriptorBindings;
+    }
+
     bool UsesDescriptorHeap() const { return usesDescriptorHeap; }
     uint32_t GetHeapDescriptorCount(bool sampler) const { return heapDescriptorCounts[sampler]; }
     uint32_t GetHeapPushOffset() const { return heapPushOffset; }
@@ -89,6 +94,7 @@ public:
 		std::swap(descriptorSetLayout, other.descriptorSetLayout);
 		std::swap(bindPoint,           other.bindPoint          );
 		std::swap(bindDescriptorTypes, other.bindDescriptorTypes);
+        std::swap(descriptorBindings, other.descriptorBindings);
         std::swap(usesDescriptorHeap, other.usesDescriptorHeap);
         std::swap(heapDescriptorCounts, other.heapDescriptorCounts);
         std::swap(heapDescriptorIndices, other.heapDescriptorIndices);
@@ -117,6 +123,7 @@ protected:
     VkPipelineBindPoint bindPoint;
 
     std::vector<VkDescriptorType> bindDescriptorTypes;
+    std::vector<VkDescriptorSetLayoutBinding> descriptorBindings;
 };
 
 class GraphicsPipeline : public Pipeline, public SuperGraphicsPipeline

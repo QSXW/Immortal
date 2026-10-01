@@ -195,7 +195,7 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
     if (!ReadSpirv(cachePath, name, source, spirv, &identifierSize, identifier))
     {
 		DirectXShaderCompiler compiler{};
-		if (!compiler.Compile(name, ShaderSourceType::HLSL, ShaderBinaryType::SPIRV, stage, source.size(), source.data(), entryPoint.c_str(), spirv, error))
+		if (!compiler.Compile(name, ShaderSourceType::HLSL, ShaderBinaryType::SPIRV, stage, source.size(), source.data(), entryPoint.c_str(), spirv, error, nullptr, 0, true, flexibleImageFormats))
         {
             LOG::FATAL("Failed to compiler Shader => {0}\n{1}", name, error);
 

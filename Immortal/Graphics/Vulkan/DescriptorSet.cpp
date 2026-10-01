@@ -25,6 +25,7 @@ DescriptorSet::DescriptorSet(Device *device, Pipeline *pipeline) :
     }
 
     descriptorTypes = pipeline->GetDescriptorTypes();
+    descriptorBindings = pipeline->GetDescriptorBindings();
     if (pipeline->UsesDescriptorHeap())
     {
         heapDescriptorIndices = pipeline->GetHeapDescriptorIndices();
@@ -47,16 +48,28 @@ DescriptorSet::~DescriptorSet()
     }
 }
 
-bool DescriptorSet::GetDescriptorType(uint32_t slot, VkDescriptorType *type) const
+bool DescriptorSet::ResolveDescriptorSlot(uint32_t slot, VkDescriptorType *type, uint32_t *binding, uint32_t *arrayElement) const
 {
-	if (slot >= descriptorTypes.size() || descriptorTypes[slot] == VK_DESCRIPTOR_TYPE_MAX_ENUM)
+	for (const auto &candidate : descriptorBindings)
 	{
-		LOG::ERR("Vulkan descriptor slot {} is not declared by the pipeline", slot);
-		return false;
+		const uint64_t end = uint64_t(candidate.binding) + candidate.descriptorCount;
+		if (slot >= candidate.binding && uint64_t(slot) < end)
+		{
+			*type = candidate.descriptorType;
+			if (binding)
+			{
+				*binding = candidate.binding;
+			}
+			if (arrayElement)
+			{
+				*arrayElement = slot - candidate.binding;
+			}
+			return true;
+		}
 	}
 
-	*type = descriptorTypes[slot];
-	return true;
+	LOG::ERR("Vulkan descriptor slot {} is not declared by the pipeline", slot);
+	return false;
 }
 
 static bool IsBufferDescriptor(VkDescriptorType type)
@@ -91,7 +104,9 @@ static ViewUsage GetRequiredViewUsage(VkDescriptorType type)
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 {
 	VkDescriptorType descriptorType;
-	if (!GetDescriptorType(slot, &descriptorType) || !IsBufferDescriptor(descriptorType))
+	uint32_t descriptorBinding = 0;
+	uint32_t arrayElement = 0;
+	if (!ResolveDescriptorSlot(slot, &descriptorType, &descriptorBinding, &arrayElement) || !IsBufferDescriptor(descriptorType))
 	{
 		LOG::ERR("Vulkan descriptor slot {} does not accept a buffer", slot);
 		return;
@@ -113,8 +128,8 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
         .sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .pNext            = nullptr,
         .dstSet           = handle,
-        .dstBinding       = slot,
-        .dstArrayElement  = 0,
+	    .dstBinding       = descriptorBinding,
+	    .dstArrayElement  = arrayElement,
         .descriptorCount  = 1,
         .descriptorType   = descriptorType,
         .pImageInfo       = nullptr,
@@ -128,7 +143,9 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *_buffer)
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 {
 	VkDescriptorType descriptorType;
-	if (!GetDescriptorType(slot, &descriptorType) ||
+	uint32_t descriptorBinding = 0;
+	uint32_t arrayElement = 0;
+	if (!ResolveDescriptorSlot(slot, &descriptorType, &descriptorBinding, &arrayElement) ||
 	    (!IsBufferDescriptor(descriptorType) && !IsTexelBufferDescriptor(descriptorType)))
 	{
 		LOG::ERR("Vulkan descriptor slot {} does not accept a buffer view", slot);
@@ -160,8 +177,8 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
 		.pNext = nullptr,
 		.dstSet = handle,
-		.dstBinding = slot,
-		.dstArrayElement = 0,
+		.dstBinding = descriptorBinding,
+		.dstArrayElement = arrayElement,
 		.descriptorCount = 1,
 		.descriptorType = descriptorType,
 		.pImageInfo = nullptr,
@@ -175,7 +192,9 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *_view)
 void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 {
 	VkDescriptorType descriptorType;
-	if (!GetDescriptorType(slot, &descriptorType) || !IsTextureDescriptor(descriptorType))
+	uint32_t descriptorBinding = 0;
+	uint32_t arrayElement = 0;
+	if (!ResolveDescriptorSlot(slot, &descriptorType, &descriptorBinding, &arrayElement) || !IsTextureDescriptor(descriptorType))
 	{
 		LOG::ERR("Vulkan descriptor slot {} does not accept a texture", slot);
 		return;
@@ -204,8 +223,8 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
         .sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .pNext            = nullptr,
         .dstSet           = handle,
-        .dstBinding       = slot,
-        .dstArrayElement  = 0,
+        .dstBinding       = descriptorBinding,
+        .dstArrayElement  = arrayElement,
         .descriptorCount  = 1,
         .descriptorType   = descriptorType,
         .pImageInfo       = &descriptorImageInfo,
@@ -219,7 +238,9 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 {
 	VkDescriptorType descriptorType;
-	if (!GetDescriptorType(slot, &descriptorType) || !IsTextureDescriptor(descriptorType))
+	uint32_t descriptorBinding = 0;
+	uint32_t arrayElement = 0;
+	if (!ResolveDescriptorSlot(slot, &descriptorType, &descriptorBinding, &arrayElement) || !IsTextureDescriptor(descriptorType))
 	{
 		LOG::ERR("Vulkan descriptor slot {} does not accept a texture view", slot);
 		return;
@@ -243,8 +264,8 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
 		.pNext = nullptr,
 		.dstSet = handle,
-		.dstBinding = slot,
-		.dstArrayElement = 0,
+		.dstBinding = descriptorBinding,
+		.dstArrayElement = arrayElement,
 		.descriptorCount = 1,
 		.descriptorType = descriptorType,
 		.pImageInfo = &descriptorImageInfo,
@@ -258,7 +279,9 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mipSlice)
 {
 	VkDescriptorType descriptorType;
-	if (!GetDescriptorType(slot, &descriptorType))
+	uint32_t descriptorBinding = 0;
+	uint32_t arrayElement = 0;
+	if (!ResolveDescriptorSlot(slot, &descriptorType, &descriptorBinding, &arrayElement))
 	{
 		return;
 	}
@@ -282,8 +305,8 @@ void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mi
 		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
 		.pNext = nullptr,
 		.dstSet = handle,
-		.dstBinding = slot,
-		.dstArrayElement = 0,
+		.dstBinding = descriptorBinding,
+		.dstArrayElement = arrayElement,
 		.descriptorCount = 1,
 		.descriptorType = descriptorType,
 		.pImageInfo = &imageInfo,
@@ -296,8 +319,11 @@ void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mi
 
 void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
 {
+	const uint32_t binding = slot + ShaderSamplerBindingOffset;
 	VkDescriptorType descriptorType;
-	if (!GetDescriptorType(slot, &descriptorType) || descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER)
+	uint32_t descriptorBinding = 0;
+	uint32_t arrayElement = 0;
+	if (!ResolveDescriptorSlot(binding, &descriptorType, &descriptorBinding, &arrayElement) || descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER)
 	{
 		LOG::ERR("Vulkan descriptor slot {} does not accept a sampler", slot);
 		return;
@@ -307,7 +333,7 @@ void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
     if (UsesDescriptorHeap())
     {
         auto &allocation = GetWritableHeap(true);
-        const auto destination = allocation.GetDescriptor(heapDescriptorIndices[slot]);
+        const auto destination = allocation.GetDescriptor(heapDescriptorIndices[binding]);
         const auto &descriptor = sampler->GetHeapDescriptor();
         if (descriptor.empty() || descriptor.size() > destination.size)
         {
@@ -327,8 +353,8 @@ void DescriptorSet::Set(uint32_t slot, SuperSampler *_sampler)
         .sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .pNext            = nullptr,
         .dstSet           = handle,
-        .dstBinding       = slot,
-        .dstArrayElement  = 0,
+        .dstBinding       = descriptorBinding,
+        .dstArrayElement  = arrayElement,
         .descriptorCount  = 1,
         .descriptorType   = descriptorType,
         .pImageInfo       = &descriptorImageInfo,

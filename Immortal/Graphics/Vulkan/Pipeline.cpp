@@ -58,13 +58,17 @@ void Pipeline::ConstructPipelineLayout(const std::vector<VkDescriptorSetLayoutBi
 	uint32_t maxBindingExclusive = 0;
 	for (const auto &b : descriptorSetLayoutBindings)
 	{
-		maxBindingExclusive = (std::max)(maxBindingExclusive, b.binding + 1u);
+		maxBindingExclusive = (std::max)(maxBindingExclusive, b.binding + b.descriptorCount);
 	}
+	descriptorBindings = descriptorSetLayoutBindings;
 	bindDescriptorTypes.assign(maxBindingExclusive, VK_DESCRIPTOR_TYPE_MAX_ENUM);
 	for (size_t i = 0; i < descriptorSetLayoutBindings.size(); i++)
 	{
 		auto &descriptorSetLayout = descriptorSetLayoutBindings[i];
-		bindDescriptorTypes[descriptorSetLayout.binding] = descriptorSetLayout.descriptorType;
+		for (uint32_t element = 0; element < descriptorSetLayout.descriptorCount; element++)
+		{
+			bindDescriptorTypes[descriptorSetLayout.binding + element] = descriptorSetLayout.descriptorType;
+		}
     }
 
     usesDescriptorHeap = ConstructDescriptorHeapLayout(descriptorSetLayoutBindings, pushConstantRanges);
@@ -139,7 +143,10 @@ bool Pipeline::ConstructDescriptorHeapLayout(const std::vector<VkDescriptorSetLa
         {
             return false;
         }
-        heapDescriptorIndices[binding.binding] = count;
+        for (uint32_t element = 0; element < binding.descriptorCount; element++)
+        {
+            heapDescriptorIndices[binding.binding + element] = count + element;
+        }
         VkDescriptorSetAndBindingMappingEXT mapping{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT };
         mapping.descriptorSet = 0;
         mapping.firstBinding = binding.binding;

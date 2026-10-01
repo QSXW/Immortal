@@ -57,6 +57,7 @@ public:
         std::swap(device, other.device);
         std::swap(descriptorSetLayout, other.descriptorSetLayout);
         std::swap(descriptorTypes, other.descriptorTypes);
+        std::swap(descriptorBindings, other.descriptorBindings);
         std::swap(writeDescriptorSets, other.writeDescriptorSets);
         std::swap(descriptorUpdateTemplate, other.descriptorUpdateTemplate);
         std::swap(heapDescriptors, other.heapDescriptors);
@@ -64,7 +65,7 @@ public:
     }
 
 protected:
-	bool GetDescriptorType(uint32_t slot, VkDescriptorType *type) const;
+	bool ResolveDescriptorSlot(uint32_t slot, VkDescriptorType *type, uint32_t *binding, uint32_t *arrayElement) const;
 
     DescriptorHeapAllocation &GetWritableHeap(bool sampler);
     void WriteHeapResource(uint32_t slot, const VkResourceDescriptorInfoEXT &resource);
@@ -76,9 +77,10 @@ protected:
 
     Device *device{ nullptr };
 
-    VkDescriptorSetLayout descriptorSetLayout{ VK_NULL_HANDLE };
+	VkDescriptorSetLayout descriptorSetLayout{ VK_NULL_HANDLE };
 
 	std::vector<VkDescriptorType> descriptorTypes;
+	std::vector<VkDescriptorSetLayoutBinding> descriptorBindings;
 
     LightArray<VkWriteDescriptorSet> writeDescriptorSets;
 

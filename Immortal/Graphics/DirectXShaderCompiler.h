@@ -27,7 +27,9 @@ public:
 	             std::vector<uint8_t>  &binary,
 	             std::string           &error,
 				 const ShaderMacro     *pMacro   = nullptr,
-		         uint32_t               numMacro = 0);
+		         uint32_t               numMacro = 0,
+		         bool                   vulkanDescriptorBindings = false,
+                 bool                   storageImageWithoutFormat = false);
 
 	bool Reflect(ShaderBinaryType binaryType, const std::vector<uint8_t> &binary, ID3D12ShaderReflection **ppvReflection);
 

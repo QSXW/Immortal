@@ -191,8 +191,8 @@ PS_INPUT VSMain(VS_INPUT input)
     return output;
 }
 
-[[vk::binding(0, 0)]] Texture2D texture0 : register(t0);
-[[vk::binding(1, 0)]] SamplerState sampler0 : register(s1);
+Texture2D texture0 : register(t0);
+SamplerState sampler0 : register(s1);
 
 float4 PSMain(PS_INPUT input) : SV_Target
 {
@@ -328,8 +328,8 @@ PS_INPUT VSMain(VS_INPUT input)
     return output;
 }
 
-[[vk::binding(0, 0)]] Texture2D texture0 : register(t0);
-[[vk::binding(1, 0)]] SamplerState sampler0 : register(s1);
+Texture2D texture0 : register(t0);
+SamplerState sampler0 : register(s1);
 
 float median(float r, float g, float b)
 {

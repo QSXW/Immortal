@@ -97,7 +97,9 @@ bool DirectXShaderCompiler::Compile(const std::string     &name,
 	                                std::vector<uint8_t>  &binary,
 	                                std::string           &error,
 				                    const ShaderMacro     *pMacro,
-		                            uint32_t               numMacro)
+		                            uint32_t               numMacro,
+		                            bool                   vulkanDescriptorBindings,
+                                    bool                   storageImageWithoutFormat)
 {
 	std::wstring lEntryPoint = {entryPoint.begin(), entryPoint.end()};
     std::vector<LPCWSTR> arguments = {
@@ -108,7 +110,13 @@ bool DirectXShaderCompiler::Compile(const std::string     &name,
     if (binaryType == ShaderBinaryType::SPIRV)
     {
 		arguments.emplace_back(L"-fvk-use-scalar-layout");
-    }
+		if (vulkanDescriptorBindings)
+		{
+			arguments.emplace_back(L"-fvk-s-shift");
+			arguments.emplace_back(L"128");
+			arguments.emplace_back(L"0");
+		}
+	}
 
 	arguments.reserve(arguments.size() + numMacro * 2);
 
