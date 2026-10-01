@@ -558,88 +558,98 @@ void Graphics::Release(void *pointer, ObjectType type, uint64_t offset)
 template <class T>
 void ReleaseResources(ThreadPool &thread, std::unordered_map<uint64_t, std::vector<Ref<T>>> &expiredResources, uint64_t index)
 {
-	if (!expiredResources.empty())
+	std::vector<Ref<T>> releasedResources;
+	for (auto it = expiredResources.begin(); it != expiredResources.end();)
     {
-		for (auto it = expiredResources.begin(); it != expiredResources.end();)
-        {
-			auto &[renderIndex, resources] = *it;
-			if (index - renderIndex >= 3)
-			{
-				auto r = std::move(*it);
-				it = expiredResources.erase(it);
-				thread.Enqueue([r] {});
-				break;
-			}
-			else
-			{
-				it++;
-			}
-        }
+		auto &[renderIndex, resources] = *it;
+		if (index - renderIndex >= 3)
+		{
+			releasedResources.insert(
+				releasedResources.end(),
+				std::make_move_iterator(resources.begin()),
+				std::make_move_iterator(resources.end()));
+			it = expiredResources.erase(it);
+		}
+		else
+		{
+			++it;
+		}
     }
+
+	if (!releasedResources.empty())
+	{
+		// Keep the references alive until the serial release thread consumes this
+		// batch.  Draining every eligible render-index bucket prevents a brief
+		// GPU stall or graph reconfiguration from turning deferred destruction
+		// into a permanently growing resource backlog.
+		thread.Enqueue([resources = std::move(releasedResources)]() mutable {});
+	}
 }
 
 template <class T>
 void ReleaseResourcesOnCurrentThread(std::unordered_map<uint64_t, std::vector<Ref<T>>> &expiredResources, uint64_t index)
 {
-	if (!expiredResources.empty())
+	std::vector<Ref<T>> releasedResources;
+	for (auto it = expiredResources.begin(); it != expiredResources.end();)
     {
-		for (auto it = expiredResources.begin(); it != expiredResources.end();)
-        {
-			auto &[renderIndex, resources] = *it;
-			if (index - renderIndex >= 3)
-			{
-				std::vector<Ref<T>> releasedResources = std::move(resources);
-				it = expiredResources.erase(it);
-                releasedResources.clear();
-				break;
-			}
-			else
-			{
-				it++;
-			}
-        }
+		auto &[renderIndex, resources] = *it;
+		if (index - renderIndex >= 3)
+		{
+			releasedResources.insert(
+			releasedResources.end(),
+				std::make_move_iterator(resources.begin()),
+				std::make_move_iterator(resources.end()));
+			it = expiredResources.erase(it);
+		}
+		else
+		{
+			++it;
+		}
     }
+
+	// ImGui stores Texture* in ImTextureID, so texture destruction remains on
+	// the render thread.  All eligible buckets are safe after three completed
+	// render indices and can be released together.
+	releasedResources.clear();
 }
 
 void ReleaseObjects(ThreadPool &thread, std::unordered_map<uint64_t, std::vector<DeferredObject>> &expiredObjects, uint64_t index)
 {
-	if (!expiredObjects.empty())
+	std::vector<DeferredObject> currentThreadObjects;
+	std::vector<DeferredObject> threadedObjects;
+	for (auto it = expiredObjects.begin(); it != expiredObjects.end();)
     {
-		for (auto it = expiredObjects.begin(); it != expiredObjects.end();)
-        {
-			auto &[renderIndex, objects] = *it;
-			if (index - renderIndex >= 3)
+		auto &[renderIndex, objects] = *it;
+		if (index - renderIndex >= 3)
+		{
+			for (auto &object : objects)
 			{
-				auto releasedObjects = std::move(objects);
-				it = expiredObjects.erase(it);
-                std::vector<DeferredObject> threadedObjects;
-                for (auto &object : releasedObjects)
-                {
-                    if (object.Type == ObjectType::Texture ||
-                        object.Type == ObjectType::TextureView ||
-                        object.Type == ObjectType::BufferView)
-                    {
-                        DestroyObject(object);
-                    }
-                    else
-                    {
-                        threadedObjects.emplace_back(object);
-                    }
-                }
-                if (!threadedObjects.empty())
-                {
-				    thread.Enqueue([objects = std::move(threadedObjects)]() mutable {
-                        DestroyObjects(objects);
-                    });
-                }
-				break;
+				if (object.Type == ObjectType::Texture ||
+					object.Type == ObjectType::TextureView ||
+					object.Type == ObjectType::BufferView)
+				{
+					currentThreadObjects.emplace_back(object);
+				}
+				else
+				{
+					threadedObjects.emplace_back(object);
+				}
 			}
-			else
-			{
-				it++;
-			}
-        }
+			it = expiredObjects.erase(it);
+		}
+		else
+		{
+			++it;
+		}
     }
+
+	DestroyObjects(currentThreadObjects);
+	if (!threadedObjects.empty())
+	{
+		thread.Enqueue([objects = std::move(threadedObjects)]() mutable {
+			DestroyObjects(objects);
+		});
+	}
 }
 
 void Graphics::SetRenderIndex(GPUEvent *gpuEvent, uint64_t index)
