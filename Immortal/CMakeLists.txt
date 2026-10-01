@@ -242,7 +242,10 @@ add_subdirectory(Vision)
 
 add_library(${PROJECT_NAME} STATIC ${PROJECT_FILES})
 
-target_sources(${PROJECT_NAME} PUBLIC ${PROJECT_FILES})
+# The implementation sources belong to Immortal itself.  Publishing them as
+# INTERFACE_SOURCES makes every dependent target compile the entire SDK again,
+# which is especially costly for the standalone FluentDesign controls library.
+target_sources(${PROJECT_NAME} PRIVATE ${PROJECT_FILES})
 
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
