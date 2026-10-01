@@ -7,6 +7,15 @@
 namespace Immortal
 {
 
+namespace
+{
+
+constexpr size_t kMinCachedCommandBuffers = 4;
+constexpr size_t kMaxCachedCommandBuffers = 16;
+constexpr uint32_t kMaxPendingCompletionTasks = 16;
+
+}
+
 const char *GetTaskTypeStr(AsyncTaskType type)
 {
 	switch (type)
@@ -55,6 +64,37 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
         
         AsyncTaskType status = AsyncTaskType::ExecutionCompleted;
         std::queue<std::pair<GPUEvent *, CommandBuffer *>> commandBuffers;
+        auto enqueueCommandBufferRelease = [&] (GPUEvent *event, CommandBuffer *buffer) {
+            executionCompletedThread.Enqueue([event, buffer] {
+                event->Wait(kMaxTimeOut);
+                delete event;
+                delete buffer;
+            });
+
+            // Apply backpressure when GPU completion falls behind production.
+            // This keeps the completion task queue, and therefore deferred
+            // resource memory, bounded.
+            if (executionCompletedThread.TaskSize().load(std::memory_order_acquire) > kMaxPendingCompletionTasks)
+            {
+                executionCompletedThread.Join();
+            }
+        };
+        auto releaseCompletedCommandBuffers = [&, this] (size_t targetSize) {
+            while (commandBuffers.size() > targetSize)
+            {
+                auto &[cachedGPUEvent, cachedCommandBuffer] = commandBuffers.front();
+                if (cachedGPUEvent->GetCompletionValue() < cachedGPUEvent->GetSyncPoint())
+                {
+                    break;
+                }
+
+                CLOG_DEBUG("Release CommandBuffer@{}", (void *)cachedCommandBuffer);
+                // Keep destruction ordered with completion callbacks that may still
+                // reference this event.
+                enqueueCommandBufferRelease(cachedGPUEvent, cachedCommandBuffer);
+                commandBuffers.pop();
+            }
+        };
 
         while (true)
         {
@@ -114,6 +154,7 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
                                 commandBuffer = pCommandBuffer;
                                 gpuEvent      = pGPUEvent;
 								commandBuffers.pop();
+                                releaseCompletedCommandBuffers(kMinCachedCommandBuffers);
                             }
                         }
 
@@ -186,23 +227,19 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
 					{
 						auto onCompletedTasks = std::make_shared<std::vector<std::pair<uint64_t, URef<AsyncTask>>>>(std::move(executionCompletedTasks));
 						InvokeExecutionCompletedTasks(*onCompletedTasks);
-                    }
+					}
 					recording = 0;
 
-                    if (commandBuffers.size() < 4)
+                    if (commandBuffers.size() < kMaxCachedCommandBuffers)
 					{
 						commandBuffers.push({gpuEvent, commandBuffer});
 					    commandBuffer = nullptr;
                         gpuEvent      = nullptr;
                     }
-                    else
+					else
 					{
 						CLOG_DEBUG("Release CommandBuffer@{}", (void *)commandBuffer);
-						executionCompletedThread.Enqueue([gpuEvent, commandBuffer] {
-							gpuEvent->Wait(kMaxTimeOut);
-							delete gpuEvent;
-							delete commandBuffer;
-						});
+						enqueueCommandBufferRelease(gpuEvent, commandBuffer);
 						commandBuffer = nullptr;
 						gpuEvent = nullptr;
                     }
@@ -221,6 +258,9 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
 					{
 						queue->WaitIdle();
 					}
+					// Completion callbacks may still reference the events owned by the
+					// cached buffers. Drain them before releasing those objects.
+					executionCompletedThread.Join();
                     if (commandBuffer)
                     {
                         delete commandBuffer;
