@@ -176,6 +176,15 @@ static void SetClock(FfplayClock &c, double pts, int serial)
 	SetClockAt(c, pts, serial, SteadyTimeSeconds());
 }
 
+static void SetClockSpeed(FfplayClock &c, double speed)
+{
+	if (c.speed != speed)
+	{
+		SetClock(c, GetClock(c), c.serial);
+		c.speed = speed;
+	}
+}
+
 static void InitClock(FfplayClock &c, std::atomic<int> *queueSerial)
 {
 	c.speed       = 1.0;
@@ -186,6 +195,7 @@ static void InitClock(FfplayClock &c, std::atomic<int> *queueSerial)
 
 static void SyncClockToSlave(FfplayClock &c, const FfplayClock &slave)
 {
+	SetClockSpeed(c, slave.speed);
 	double clockVal  = GetClock(c);
 	double slaveVal  = GetClock(slave);
 	if (!std::isnan(slaveVal) && (std::isnan(clockVal) || std::fabs(clockVal - slaveVal) > AV_NOSYNC_THRESHOLD))
@@ -862,6 +872,8 @@ public:
 	Vision::DecodingPreference decodingPreference = Vision::DecodingPreference::Auto;
 
 	Vision::AudioFormatSpec audioOutputSpec{};
+	std::atomic<double> playbackSpeed{ 1.0 };
+	std::atomic<int> audioDeviceSampleRate{ 48000 };
 
 	std::atomic<int> audioOutputNumChannel{2};
 
@@ -1472,6 +1484,7 @@ int VideoPlayerContext::GetAudioOutputChannelCount() const
 void VideoPlayerContext::SetAudioOutputSpec(const Vision::AudioFormatSpec &outputSpec)
 {
 	audioOutputNumChannel.store(outputSpec.numChannel > 0 ? outputSpec.numChannel : 2);
+	audioDeviceSampleRate.store(outputSpec.sampleRate > 0 ? outputSpec.sampleRate : 48000);
 
 	auto decoder = audioDecoder.InterpretAs<Vision::FFCodec>();
 	if (!decoder)
@@ -2549,6 +2562,7 @@ void VideoPlayerContext::UpdateAudioClockFromOutput(double callbackTime)
 		int sampleRate = 48000;
 		if (outputAudioFrame && outputAudioFrame.GetSampleRate() > 0)
 			sampleRate = outputAudioFrame.GetSampleRate();
+		SetClockSpeed(vs.audclk, (double)audioDeviceSampleRate.load(std::memory_order_relaxed) / sampleRate);
 
 		int hwBufBytes       = vs.audioHwBufSize;
 		int unconsumedBytes  = (int)unconsumedSamples * bytesPerFrame;
@@ -3081,6 +3095,10 @@ CodecError VideoPlayerComponent::Open(const String &path, int cacheSize, const V
 	{
 		player = {};
 	}
+	else
+	{
+		SetSpeed(speed);
+	}
 	return result;
 }
 
@@ -3150,6 +3168,12 @@ Picture VideoPlayerComponent::GetLivePicture()
 	}
 
 	auto &vs = player->vs;
+	const double playbackRate = player->playbackSpeed.load(std::memory_order_relaxed);
+	if (vs.vidclk.speed != playbackRate)
+	{
+		SetClockSpeed(vs.vidclk, playbackRate);
+		videoFrameTimer = SteadyTimeSeconds();
+	}
 
 	if (player->timelineDecodeDrive &&
 	    timelinePinnedPicturePts != std::numeric_limits<int64_t>::min())
@@ -3341,7 +3365,7 @@ Picture VideoPlayerComponent::GetLivePicture()
 
 	double masterClock = player->GetMasterClock();
 	double diff = GetClock(vs.vidclk) - masterClock;
-	double delay = ComputeTargetDelay(lastDuration, diff, vs);
+	double delay = ComputeTargetDelay(lastDuration / playbackRate, diff / playbackRate, vs);
 
 	if (now < videoFrameTimer + delay)
 	{
@@ -3741,7 +3765,12 @@ VideoPlayerComponent::operator bool() const
 
 void VideoPlayerComponent::SetSpeed(double value)
 {
-	speed = value;
+	if (!std::isfinite(value)) value = 1.0;
+	speed = std::copysign(std::clamp(std::abs(value), 0.01, 256.0), value);
+	if (player)
+	{
+		player->playbackSpeed.store(std::abs(speed), std::memory_order_relaxed);
+	}
 }
 
 }
