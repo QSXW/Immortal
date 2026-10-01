@@ -397,15 +397,21 @@ protected:
 
     std::atomic<uint32_t> taskRef;
 
-    std::atomic<bool> tasked;
+    // Retained as the pool's legacy completion flag; initialize it explicitly
+    // because Join() now uses taskCondition rather than atomic_wait.
+    std::atomic<bool> tasked{ false };
 
     std::function<void()> notify;
 
     std::condition_variable condition;
 
+    std::condition_variable taskCondition;
+
     std::queue<Task> tasks;
 
     std::mutex mutex;
+
+    bool accepting{ true };
 
     bool stopping{ false };
 };
