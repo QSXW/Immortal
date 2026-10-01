@@ -229,6 +229,11 @@ Ref<Texture> Graphics::CreateTexture(Format format, uint32_t width, uint32_t hei
         mipLevels = Texture::CalculateMipmapLevels(width, height);
     }
     Ref<Texture> texture = This->device->CreateTexture(format, width, height, mipLevels, 1, TextureType::TransferDestination | TextureType::Storage);
+	if (!texture)
+	{
+		LOG_ERROR("Failed to create {}x{} texture for image upload.", width, height);
+		return nullptr;
+	}
 
     if (!data)
     {
