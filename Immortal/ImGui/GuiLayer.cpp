@@ -34,10 +34,6 @@ extern "C" void glfwMakeContextCurrent(GLFWwindow *handle);
 namespace Immortal
 {
 
-#ifdef _WIN32
-    static const std::string SystemFontPath = { "C:\\Windows\\Fonts\\" };
-#endif
-
 FontContext GuiLayer::NotoSans;
 FontContext GuiLayer::SimSun;
 
