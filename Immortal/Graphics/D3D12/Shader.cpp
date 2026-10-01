@@ -223,7 +223,11 @@ static void TSetupDescriptorRanges(Reflection *reflection, std::vector<Descripto
 				rangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
 				break;
 
+			case D3D_SIT_TBUFFER:
 			case D3D_SIT_TEXTURE:
+			case D3D_SIT_STRUCTURED:
+			case D3D_SIT_BYTEADDRESS:
+			case D3D_SIT_RTACCELERATIONSTRUCTURE:
 				rangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
 				break;
 
@@ -232,10 +236,11 @@ static void TSetupDescriptorRanges(Reflection *reflection, std::vector<Descripto
 				break;
 
             case D3D_SIT_UAV_RWTYPED:
-				rangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-				break;
-
             case D3D_SIT_UAV_RWSTRUCTURED:
+			case D3D_SIT_UAV_RWBYTEADDRESS:
+			case D3D_SIT_UAV_APPEND_STRUCTURED:
+			case D3D_SIT_UAV_CONSUME_STRUCTURED:
+			case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
 				rangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
 				break;
 
