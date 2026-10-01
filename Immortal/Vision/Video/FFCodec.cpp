@@ -1468,7 +1468,212 @@ static bool GetChannelLayout(AVChannelLayout &out, const AudioFormatSpec &format
     return true;
 }
 
-bool SampleConverter::SetOptions(const AudioFormatSpec &_outputFormat, const AudioFormatSpec &_inputFormat)
+namespace
+{
+
+constexpr int kAudioRematrixMaxChannels = 64;
+constexpr double kStandardDownmixGain = 0.7071067811865476;
+constexpr double kUpmixCenterGain = 0.5;
+constexpr double kUpmixFrontToSurroundGain = 0.5;
+constexpr double kUpmixPairedSurroundGain = 0.7071067811865476;
+constexpr double kUpmixCenterToSurroundGain = 0.5;
+constexpr double kUpmixCenterToFrontGain = 0.5;
+
+enum class SurroundUpmixMatrixResult
+{
+    NotRequired,
+    Applied,
+    Failed,
+};
+
+static int ChannelIndex(const AVChannelLayout &layout, AVChannel channel)
+{
+    return av_channel_layout_index_from_channel(&layout, channel);
+}
+
+static bool HasSevenPointOneBed(const AVChannelLayout &layout)
+{
+    constexpr AVChannel requiredChannels[] = {
+        AV_CHAN_FRONT_LEFT,
+        AV_CHAN_FRONT_RIGHT,
+        AV_CHAN_FRONT_CENTER,
+        AV_CHAN_LOW_FREQUENCY,
+        AV_CHAN_BACK_LEFT,
+        AV_CHAN_BACK_RIGHT,
+        AV_CHAN_SIDE_LEFT,
+        AV_CHAN_SIDE_RIGHT,
+    };
+
+    for (AVChannel channel : requiredChannels)
+    {
+        if (ChannelIndex(layout, channel) < 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// libswresample deliberately leaves channels absent from a source layout
+// silent when expanding it. For a physical 7.1 bed, duplicate only the
+// missing bed positions with conservative gains while retaining the default
+// matrix for every downmix and every source channel that already has a home.
+static SurroundUpmixMatrixResult ConfigureSevenPointOneUpmix(
+    SwrContext *context,
+    const AVChannelLayout &inputLayout,
+    const AVChannelLayout &outputLayout)
+{
+    if (!context ||
+        inputLayout.nb_channels <= 0 || outputLayout.nb_channels <= inputLayout.nb_channels ||
+        inputLayout.nb_channels > kAudioRematrixMaxChannels ||
+        outputLayout.nb_channels > kAudioRematrixMaxChannels ||
+        !HasSevenPointOneBed(outputLayout))
+    {
+        return SurroundUpmixMatrixResult::NotRequired;
+    }
+
+    std::array<double, kAudioRematrixMaxChannels * kAudioRematrixMaxChannels> matrix{};
+    const int buildResult = swr_build_matrix2(
+        &inputLayout,
+        &outputLayout,
+        kStandardDownmixGain,
+        kStandardDownmixGain,
+        0.0,
+        1.0,
+        1.0,
+        matrix.data(),
+        kAudioRematrixMaxChannels,
+        AV_MATRIX_ENCODING_NONE,
+        nullptr);
+    if (buildResult < 0)
+    {
+        LOG::WARN("Unable to build the audio upmix matrix; using libswresample defaults.");
+        return SurroundUpmixMatrixResult::Failed;
+    }
+
+    const auto inputIndex = [&inputLayout](AVChannel channel) {
+        return ChannelIndex(inputLayout, channel);
+    };
+    const auto outputIndex = [&outputLayout](AVChannel channel) {
+        return ChannelIndex(outputLayout, channel);
+    };
+    const auto rowIsSilent = [&matrix, &inputLayout](int outputChannel) {
+        for (int inputChannel = 0; inputChannel < inputLayout.nb_channels; ++inputChannel)
+        {
+            if (std::abs(matrix[(size_t)outputChannel * kAudioRematrixMaxChannels + inputChannel]) > 1.0e-12)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto clearRow = [&matrix](int outputChannel) {
+        const size_t first = (size_t)outputChannel * kAudioRematrixMaxChannels;
+        std::fill_n(matrix.begin() + first, kAudioRematrixMaxChannels, 0.0);
+    };
+    const auto setCoefficient = [&matrix](int outputChannel, int inputChannel, double gain) {
+        if (inputChannel >= 0)
+        {
+            matrix[(size_t)outputChannel * kAudioRematrixMaxChannels + inputChannel] = gain;
+            return true;
+        }
+        return false;
+    };
+
+    const int frontLeft = inputIndex(AV_CHAN_FRONT_LEFT);
+    const int frontRight = inputIndex(AV_CHAN_FRONT_RIGHT);
+    const int frontCenter = inputIndex(AV_CHAN_FRONT_CENTER);
+    const int backCenter = inputIndex(AV_CHAN_BACK_CENTER);
+    bool changed = false;
+
+    const auto fillMissingFront = [&](AVChannel outputChannel) {
+        const int outputChannelIndex = outputIndex(outputChannel);
+        if (outputChannelIndex < 0 || !rowIsSilent(outputChannelIndex))
+        {
+            return;
+        }
+
+        clearRow(outputChannelIndex);
+        if (setCoefficient(outputChannelIndex, frontCenter, kUpmixCenterToFrontGain) ||
+            setCoefficient(outputChannelIndex, backCenter, kUpmixCenterToFrontGain))
+        {
+            changed = true;
+        }
+    };
+
+    fillMissingFront(AV_CHAN_FRONT_LEFT);
+    fillMissingFront(AV_CHAN_FRONT_RIGHT);
+
+    const int outputCenter = outputIndex(AV_CHAN_FRONT_CENTER);
+    if (outputCenter >= 0 && rowIsSilent(outputCenter))
+    {
+        clearRow(outputCenter);
+        if (frontCenter >= 0)
+        {
+            changed |= setCoefficient(outputCenter, frontCenter, 1.0);
+        }
+        else
+        {
+            changed |= setCoefficient(outputCenter, frontLeft, kUpmixCenterGain);
+            changed |= setCoefficient(outputCenter, frontRight, kUpmixCenterGain);
+        }
+    }
+
+    const auto fillMissingSurround = [&](AVChannel outputChannel,
+                                         AVChannel matchingInputChannel,
+                                         AVChannel pairedInputChannel,
+                                         int frontInputChannel) {
+        const int outputChannelIndex = outputIndex(outputChannel);
+        if (outputChannelIndex < 0 || !rowIsSilent(outputChannelIndex))
+        {
+            return;
+        }
+
+        clearRow(outputChannelIndex);
+        if (setCoefficient(outputChannelIndex, inputIndex(matchingInputChannel), 1.0))
+        {
+            changed = true;
+        }
+        else if (setCoefficient(outputChannelIndex, inputIndex(pairedInputChannel), kUpmixPairedSurroundGain))
+        {
+            changed = true;
+        }
+        else if (setCoefficient(outputChannelIndex, frontInputChannel, kUpmixFrontToSurroundGain))
+        {
+            changed = true;
+        }
+        else if (setCoefficient(outputChannelIndex, frontCenter, kUpmixCenterToSurroundGain) ||
+                 setCoefficient(outputChannelIndex, backCenter, kUpmixCenterToSurroundGain))
+        {
+            changed = true;
+        }
+    };
+
+    fillMissingSurround(AV_CHAN_SIDE_LEFT, AV_CHAN_SIDE_LEFT, AV_CHAN_BACK_LEFT, frontLeft);
+    fillMissingSurround(AV_CHAN_SIDE_RIGHT, AV_CHAN_SIDE_RIGHT, AV_CHAN_BACK_RIGHT, frontRight);
+    fillMissingSurround(AV_CHAN_BACK_LEFT, AV_CHAN_BACK_LEFT, AV_CHAN_SIDE_LEFT, frontLeft);
+    fillMissingSurround(AV_CHAN_BACK_RIGHT, AV_CHAN_BACK_RIGHT, AV_CHAN_SIDE_RIGHT, frontRight);
+
+    if (!changed)
+    {
+        return SurroundUpmixMatrixResult::NotRequired;
+    }
+
+    if (swr_set_matrix(context, matrix.data(), kAudioRematrixMaxChannels) < 0)
+    {
+        LOG::WARN("Unable to install the audio upmix matrix; using libswresample defaults.");
+        return SurroundUpmixMatrixResult::Failed;
+    }
+
+    return SurroundUpmixMatrixResult::Applied;
+}
+
+} // namespace
+
+bool SampleConverter::SetOptions(
+	const AudioFormatSpec &_outputFormat,
+	const AudioFormatSpec &_inputFormat,
+	AudioRemixPolicy remixPolicy)
 {
 	Release();
 
@@ -1506,19 +1711,50 @@ bool SampleConverter::SetOptions(const AudioFormatSpec &_outputFormat, const Aud
 	AVChannelLayout inputChannelLayout;
 	if (!GetChannelLayout(inputChannelLayout, inputFormat))
 	{
-		CLOG_ERROR("Error when getting input channel layout - {}", (int) outputFormat.layout);
+		CLOG_ERROR("Error when getting input channel layout - {}", (int) inputFormat.layout);
+		return false;
+	}
+	if (outChannelLayout.nb_channels != outputFormat.numChannel ||
+		inputChannelLayout.nb_channels != inputFormat.numChannel)
+	{
+		CLOG_ERROR(
+			"Audio layout/channel-count mismatch: input layout has {} channels but spec has {}; "
+			"output layout has {} channels but spec has {}",
+			inputChannelLayout.nb_channels,
+			inputFormat.numChannel,
+			outChannelLayout.nb_channels,
+			outputFormat.numChannel);
 		return false;
 	}
 
-	int ret = swr_alloc_set_opts2(&handle,
-        &outChannelLayout,
-        CastSampleFormat(outputFormat.format),
-        outputFormat.sampleRate,
-        &inputChannelLayout,
-        CastSampleFormat(inputFormat.format),
-        inputFormat.sampleRate,
-        0,
-        nullptr);
+	const auto allocateContext = [&]() {
+		return swr_alloc_set_opts2(&handle,
+            &outChannelLayout,
+            CastSampleFormat(outputFormat.format),
+            outputFormat.sampleRate,
+            &inputChannelLayout,
+            CastSampleFormat(inputFormat.format),
+            inputFormat.sampleRate,
+            0,
+            nullptr);
+	};
+
+	int ret = allocateContext();
+	if (ret >= 0 && remixPolicy == AudioRemixPolicy::SpeakerFillUpmix)
+	{
+		const SurroundUpmixMatrixResult upmixResult = ConfigureSevenPointOneUpmix(
+			handle,
+			inputChannelLayout,
+			outChannelLayout);
+		if (upmixResult == SurroundUpmixMatrixResult::Failed)
+		{
+			// swr_set_matrix is documented for an uninitialized context. Recreate
+			// it before falling back, so a partial failed configuration cannot leak
+			// into the default matrix.
+			swr_free(&handle);
+			ret = allocateContext();
+		}
+	}
 
 	if (ret < 0 || !handle || swr_init(handle) < 0)
     {

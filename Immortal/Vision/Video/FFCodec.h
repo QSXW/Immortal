@@ -61,6 +61,14 @@ protected:
 
 ChannelLayout GetLayoutFromMask(uint64_t mask, int numChannels = 0);
 
+// Standard rematrixing keeps libswresample's channel-layout behavior. The
+// player can additionally fill an otherwise silent physical 7.1 speaker bed.
+// This does not represent an object-audio renderer or bitstream passthrough.
+enum class AudioRemixPolicy : uint8_t
+{
+	Standard,
+	SpeakerFillUpmix,
+};
 
 class SampleConverter : public IClass, public IObject
 {
@@ -73,7 +81,10 @@ public:
 
     void Reset();
 
-    bool SetOptions(const AudioFormatSpec &outputFormat, const AudioFormatSpec &inputFormat);
+    bool SetOptions(
+        const AudioFormatSpec &outputFormat,
+        const AudioFormatSpec &inputFormat,
+        AudioRemixPolicy remixPolicy = AudioRemixPolicy::Standard);
 
     int RescaleRound(int numSamples);
 
