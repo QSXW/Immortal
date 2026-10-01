@@ -14,14 +14,16 @@ namespace Immortal
 class DisplayOrientationFilter : public FilterNode
 {
 public:
+    Ref<FilterNode> CreateExecutionSnapshot() const override { return CopyExecutionSnapshot(*this); }
+
     DisplayOrientationFilter(Device *device, int hflip, int vflip, int anticlockwiseRotation);
+
+    bool SupportsTransientOutput() const override { return true; }
 
     void Run(const std::vector<Ref<Texture>> &input, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread()) override;
 
 protected:
     Device *device;
-
-    std::vector<Ref<DescriptorSet>> descriptorSets;
 
     Ref<Pipeline> pipeline;
     

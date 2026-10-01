@@ -30,13 +30,14 @@ DisplayOrientationFilter::DisplayOrientationFilter(Device *device, int hflip, in
 
 void DisplayOrientationFilter::Run(const std::vector<Ref<Texture>> &input, AsyncComputeThread *asyncComputeThread)
 {
+    if (!asyncComputeThread || input.empty() || !device) return;
 	if (!hflip && !vflip && anticlockwiseRotation == 0)
 	{
 		output = input;
 		return;
 	}
 
-	if (output.empty())
+	if (!pipeline)
 	{
 		Stream stream{"Assets/Shaders/hlsl/flip.hlsl", StreamMode::Read};
 		if (!stream.Readable())
@@ -76,37 +77,56 @@ void DisplayOrientationFilter::Run(const std::vector<Ref<Texture>> &input, Async
 		URef<Shader> shader = device->CreateShader("Flip", ShaderStage::Compute, source, "Flip", macros, numMacro);
 		pipeline = device->CreateComputePipeline(shader);
 
-		for (size_t i = 0; i < input.size(); i++)
-		{
-			uint32_t width  = input[i]->GetWidth();
-			uint32_t height = input[i]->GetHeight();
-
-			if (rotation == 90 || rotation == 270)
-			{
-				std::swap(width, height);
-			}
-
-			output.emplace_back(device->CreateTexture(input[i]->GetFormat(), width, height, Texture::CalculateMipmapLevels(width, height), 1, TextureType::Storage));
-			descriptorSets.emplace_back(device->CreateDescriptorSet(pipeline));
-			descriptorSets[i]->Set(1, output[i]);
-		}
 	}
 
-	for (size_t i = 0; i < input.size(); i++)
-	{
-		descriptorSets[i]->Set(0, input[i]);
-	}
-
-	asyncComputeThread->Execute<RecordingTask>([=, this](CommandBuffer *commandBuffer) {
-		for (size_t i = 0; i < input.size(); i++)
-		{
-			uint32_t nThreadX = (output[i]->GetWidth() + 31) / 32;
-			uint32_t nThreadY = (output[i]->GetHeight() + 31) / 32;
-			commandBuffer->SetPipeline(pipeline);
-			commandBuffer->SetDescriptorSet(descriptorSets[i]);
-			commandBuffer->Dispatch(nThreadX, nThreadY, 1);
-		}
-	});
+    if (!pipeline) return;
+    InvalidateOutput();
+    const Ref<Pipeline> taskPipeline = pipeline;
+    const std::vector<Ref<Texture>> taskInput = input;
+    std::vector<Ref<DescriptorSet>> taskDescriptorSets;
+    for (const auto &texture : taskInput)
+    {
+        if (!texture)
+        {
+            output.clear();
+            return;
+        }
+        uint32_t width = texture->GetWidth();
+        uint32_t height = texture->GetHeight();
+        if (anticlockwiseRotation == 90 || anticlockwiseRotation == 270)
+            std::swap(width, height);
+        Ref<Texture> target = CreateOutputTexture(device, texture->GetFormat(), width, height,
+            Texture::CalculateMipmapLevels(width, height), 1, TextureType::Storage);
+        Ref<DescriptorSet> descriptors = device->CreateDescriptorSet(taskPipeline);
+        if (!target || !descriptors)
+        {
+            output.clear();
+            return;
+        }
+        descriptors->Set(0, texture);
+        descriptors->Set(1, target);
+        output.emplace_back(target);
+        taskDescriptorSets.emplace_back(descriptors);
+    }
+    const std::vector<Ref<Texture>> taskOutput = output;
+    asyncComputeThread->Execute<RecordingTask>([
+        taskPipeline, taskDescriptorSets, taskInput, taskOutput](CommandBuffer *commandBuffer) {
+        if (!commandBuffer) return;
+        commandBuffer->SetPipeline(taskPipeline);
+        for (size_t i = 0; i < taskOutput.size(); ++i)
+        {
+            commandBuffer->SetImageLayout(
+                taskOutput[i],
+                ImageLayout::General,
+                PipelineStage::All,
+                PipelineStage::ComputeShading);
+            commandBuffer->SetDescriptorSet(taskDescriptorSets[i]);
+            commandBuffer->Dispatch((taskOutput[i]->GetWidth() + 31) / 32,
+                (taskOutput[i]->GetHeight() + 31) / 32, 1);
+        }
+    });
+    asyncComputeThread->Execute<ExecutionCompletedTask>([
+        taskPipeline, taskDescriptorSets, taskInput, taskOutput] {});
 }
 
 }
