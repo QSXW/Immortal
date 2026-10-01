@@ -74,6 +74,8 @@ enum class PropertyType
 	Unspecified,
 	DisplayOrientation,
 	ICCProfile,
+	ContentLightLevel,
+	MasteringDisplayMetadata,
 };
 
 struct BaseProperty
@@ -95,6 +97,39 @@ struct ICCProfileProperty : public BaseProperty
 	std::vector<uint8_t> profile;
 };
 
+struct ContentLightLevelProperty : public BaseProperty
+{
+	static constexpr PropertyType Type = PropertyType::ContentLightLevel;
+	uint32_t maxContentLightLevel;
+	uint32_t maxFrameAverageLightLevel;
+};
+
+struct MasteringDisplayMetadataProperty : public BaseProperty
+{
+	static constexpr PropertyType Type = PropertyType::MasteringDisplayMetadata;
+	float displayPrimaries[3][2];
+	float whitePoint[2];
+	float minLuminance;
+	float maxLuminance;
+	bool hasPrimaries;
+	bool hasLuminance;
+};
+
+// CPU-side representation of the Dolby Vision RPU data consumed by the
+// DX12/HLSL reshape pass. Values are normalized to the range expected by the
+// shader (pivots and NLQ use the base/enhancement bit-depth normalization).
+struct DolbyVisionReshapingComponent
+{
+	uint32_t numPivots = 0;
+	float pivots[9]{};
+	uint8_t method[8]{}; // 0 = polynomial, 1 = MMR
+	uint8_t polyOrder[8]{};
+	float polyCoeffs[8][3]{};
+	uint8_t mmrOrder[8]{};
+	float mmrConstant[8]{};
+	float mmrCoeffs[8][3][7]{};
+};
+
 template <class T>
 struct PropertyeTypeGetter
 {
@@ -109,6 +144,8 @@ struct PropertyeTypeGetter
 	};
 DEFINE_PROPERTY_GETTER(DisplayOrientation, DisplayOrientation)
 DEFINE_PROPERTY_GETTER(ICCProfileProperty, ICCProfile)
+DEFINE_PROPERTY_GETTER(ContentLightLevelProperty, ContentLightLevel)
+DEFINE_PROPERTY_GETTER(MasteringDisplayMetadataProperty, MasteringDisplayMetadata)
 
 struct TrackInfo
 {

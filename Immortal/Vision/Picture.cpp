@@ -20,6 +20,14 @@ static BaseProperty *AllocateSideData(PropertyType type)
 		size = sizeof(ICCProfileProperty);
 		break;
 
+    case PropertyType::ContentLightLevel:
+		size = sizeof(ContentLightLevelProperty);
+		break;
+
+    case PropertyType::MasteringDisplayMetadata:
+		size = sizeof(MasteringDisplayMetadataProperty);
+		break;
+
     default:
 	    return nullptr;
     }
@@ -67,8 +75,8 @@ SharedPictureData::SharedPictureData(Format format, uint32_t width, uint32_t hei
     timebase{},
     sampleAspectRatio{ 1, 1 },
     memoryType{},
-    colorSpace{},
-    trc{},
+    colorSpace{ ColorSpace::Unspecified },
+    trc{ ColorTransferCharacteristic::Unspecified },
     release{},
     memoryResource{ memoryResource },
     allocator{}
