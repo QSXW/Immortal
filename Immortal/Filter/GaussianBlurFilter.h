@@ -14,7 +14,11 @@ namespace Immortal
 class GaussianBlurFilter : public FilterNode
 {
 public:
+    Ref<FilterNode> CreateExecutionSnapshot() const override { return CopyExecutionSnapshot(*this); }
+
     GaussianBlurFilter(Device *device, float sigma, int kernalSize, float verticalSigma = 0, int verticalKernalSize = 0);
+
+    bool SupportsTransientOutput() const override { return true; }
 
     void Run(const std::vector<Ref<Texture>> &input, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread()) override;
 
@@ -24,13 +28,9 @@ protected:
 protected:
     Device *device;
 
-    std::vector<Ref<DescriptorSet>> descriptorSets;
-
     Ref<Pipeline> pipelines[2];
 
     Ref<Buffer> kernal[2];
-
-    std::vector<Ref<Texture>> temp;
 
     Ref<Buffer> stagingKernalBuffer[2];
 
