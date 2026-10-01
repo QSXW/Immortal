@@ -2,6 +2,7 @@
 
 #include <string>
 #include <optional>
+#include <filesystem>
 #include "FileSystem/FileSystem.h"
 
 #ifdef _WIN32
@@ -53,6 +54,12 @@ class FileDialogs
 {
 public:
     static std::optional<String> OpenFile(const std::vector<COMDLG_FILTERSPEC>& filterSpecs = {});
+
+#ifdef _WIN32
+    static std::optional<String> OpenFile(
+        const std::vector<COMDLG_FILTERSPEC>& filterSpecs,
+        const std::filesystem::path &initialDirectory);
+#endif
 
     static std::optional<std::vector<String>> OpenMultipleFiles(const std::vector<COMDLG_FILTERSPEC>& filterSpecs = {});
 

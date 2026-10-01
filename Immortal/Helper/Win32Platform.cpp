@@ -5,12 +5,20 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <ShlObj_core.h>
+#include <system_error>
 #include <wrl/client.h>
 
 namespace Immortal
 {
 
 std::optional<String> FileDialogs::OpenFile(const std::vector<COMDLG_FILTERSPEC>& filterSpecs)
+{
+    return OpenFile(filterSpecs, {});
+}
+
+std::optional<String> FileDialogs::OpenFile(
+    const std::vector<COMDLG_FILTERSPEC>& filterSpecs,
+    const std::filesystem::path &initialDirectory)
 {
     using Microsoft::WRL::ComPtr;
     
@@ -31,6 +39,22 @@ std::optional<String> FileDialogs::OpenFile(const std::vector<COMDLG_FILTERSPEC>
             if (SUCCEEDED(hr))
             {
                 pfd->SetFileTypeIndex(1);
+            }
+        }
+
+        std::error_code directoryError;
+        if (!initialDirectory.empty() &&
+            std::filesystem::is_directory(initialDirectory, directoryError) &&
+            !directoryError)
+        {
+            ComPtr<IShellItem> initialItem;
+            if (SUCCEEDED(SHCreateItemFromParsingName(
+                    initialDirectory.c_str(),
+                    nullptr,
+                    IID_PPV_ARGS(&initialItem))))
+            {
+                pfd->SetDefaultFolder(initialItem.Get());
+                pfd->SetFolder(initialItem.Get());
             }
         }
 
