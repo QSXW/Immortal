@@ -195,31 +195,7 @@ Lut3DFilter::Lut3DFilter(Device *device, const String &filepath, Type type) :
     type{ type },
     lutSize{}
 {
-	auto entryPoint = GetEntryPoint(type);
-	auto shaderName = GetShaderName(type);
-	if (!entryPoint || !shaderName)
-	{
-		LOG::ERR("Incorrect lut3d type specified - `{}`", uint32_t(type));
-		return;
-	}
-
-	pipeline = Graphics::GetPipeline(shaderName);
-	if (!pipeline)
-	{
-		URef<Shader> shader = Graphics::CreateShaderByName(shaderName, entryPoint);
-		if (!shader)
-		{
-			return;
-		}
-        pipeline = device->CreateComputePipeline(shader);
-		if (!pipeline)
-		{
-			return;
-		}
-		Graphics::StorePipeline(shaderName, pipeline);
-    }
-    descriptorSet = device->CreateDescriptorSet(pipeline);
-	if (!descriptorSet)
+	if (!SetType(type))
 	{
 		return;
 	}
@@ -230,6 +206,40 @@ Lut3DFilter::Lut3DFilter(Device *device, const String &filepath, Type type) :
 	}
 }
 
+bool Lut3DFilter::SetType(Type nextType)
+{
+	if (type == nextType && pipeline)
+	{
+		return true;
+	}
+
+	auto entryPoint = GetEntryPoint(nextType);
+	auto shaderName = GetShaderName(nextType);
+	if (!entryPoint || !shaderName)
+	{
+		LOG::ERR("Incorrect lut3d type specified - `{}`", uint32_t(nextType));
+		return false;
+	}
+	Ref<Pipeline> nextPipeline = Graphics::GetPipeline(shaderName);
+	if (!nextPipeline)
+	{
+		URef<Shader> shader = Graphics::CreateShaderByName(shaderName, entryPoint);
+		if (!shader)
+		{
+			return false;
+		}
+		nextPipeline = device->CreateComputePipeline(shader);
+		if (!nextPipeline)
+		{
+			return false;
+		}
+		Graphics::StorePipeline(shaderName, nextPipeline);
+    }
+	type = nextType;
+	pipeline = nextPipeline;
+	return true;
+}
+
 Lut3DFilter::~Lut3DFilter()
 {
 
@@ -237,7 +247,7 @@ Lut3DFilter::~Lut3DFilter()
 
 bool Lut3DFilter::LoadLutFile(const String &filepath)
 {
-	if (!pipeline || !descriptorSet)
+	if (!pipeline)
 	{
 		return false;
 	}
@@ -251,91 +261,113 @@ bool Lut3DFilter::LoadLutFile(const String &filepath)
 
 	stagingLut = nextStagingLut;
 	lutSize = nextLutSize;
+    uploadedLut = std::make_shared<UploadedLut>();
 	return true;
 }
 
 bool Lut3DFilter::Ready() const
 {
-	return pipeline && descriptorSet && lutSize >= 2 && (stagingLut || lut);
+	return pipeline && lutSize >= 2 && (stagingLut || lut);
 }
 
 void Lut3DFilter::Run(const std::vector<Ref<Texture>> &input, AsyncComputeThread *asyncComputeThread)
 {
-	if (!Ready() || input.size() != 1 || !input[0])
+    if (!asyncComputeThread || !Ready() || input.size() != 1 || !input[0])
     {
-		return;
+        return;
+    }
+    const Ref<Pipeline> taskPipeline = pipeline;
+    const Ref<DescriptorSet> taskDescriptorSet = device->CreateDescriptorSet(taskPipeline);
+    if (!taskDescriptorSet)
+    {
+        return;
+    }
+    const uint32_t width = input[0]->GetWidth();
+    const uint32_t height = input[0]->GetHeight();
+    InvalidateOutput();
+    output.emplace_back(CreateOutputTexture(device, Format::R32G32B32A32_SFLOAT,
+        width, height, Texture::CalculateMipmapLevels(width, height), 1, TextureType::Storage));
+    if (!output[0])
+    {
+        output.clear();
+        return;
     }
 
-    auto width  = input[0]->GetWidth();
-    auto height = input[0]->GetHeight();
-	if (output.empty() ||
-        output[0]->GetWidth() != input[0]->GetWidth() ||
-	    output[0]->GetHeight() != input[0]->GetHeight())
-	{
-		output.clear();
-		output.emplace_back(device->CreateTexture(Format::RGBA16, width, height, Texture::CalculateMipmapLevels(width, height), 1, TextureType::Storage));
-		if (!output[0])
-		{
-			output.clear();
-			return;
-		}
-    }
-
-    uint32_t slot = 0;
-    for (; slot < input.size(); slot++)
+    Ref<Buffer> taskUpload = stagingLut;
+    const auto taskUploadedLut = uploadedLut;
+    if (taskUpload)
     {
-        descriptorSet->Set(slot, input[slot]);
-    }
-    descriptorSet->Set(slot++, output[0]);
-
-    Ref<Buffer> ref;
-    if (stagingLut)
-    {
-        ref = stagingLut;
-        if (!lut || lut->GetSize() < stagingLut->GetSize())
+        std::lock_guard lock{ taskUploadedLut->mutex };
+        if (taskUploadedLut->buffer)
         {
-			Ref<Buffer> nextLut = device->CreateBuffer(BufferType::Storage, SLALIGN(stagingLut->GetSize(), TextureAlignment), MemoryType::Device, sizeof(Vector3));
-			if (!nextLut)
-			{
-				output.clear();
-				return;
-			}
-			lut = nextLut;
+            lut = taskUploadedLut->buffer;
+            taskUpload = nullptr;
+            stagingLut = nullptr;
         }
-		descriptorSet->Set(slot, lut);
-		stagingLut = {};
     }
-
-    asyncComputeThread->Execute<RecordingTask>([=, this](CommandBuffer *commandBuffer) {
-        if (ref)
+    if (taskUpload)
+    {
+        // A newly selected LUT gets a new buffer even when its size matches.
+        // Old descriptors continue to reference their original immutable LUT.
+        lut = device->CreateBuffer(BufferType::Storage,
+            SLALIGN(taskUpload->GetSize(), TextureAlignment), MemoryType::Device, sizeof(Vector3));
+        if (!lut)
         {
-			commandBuffer->MemoryCopy(lut, 0, ref, 0, ref->GetSize());
+            output.clear();
+            return;
         }
-
-        uint32_t nThreadX = SLALIGN(output[0]->GetWidth() / 32, 32);
-        uint32_t nThreadY = SLALIGN(output[0]->GetHeight() / 32, 32);
-
+        stagingLut = {};
+    }
+    if (!lut)
+    {
+        output.clear();
+        return;
+    }
+    const Ref<Buffer> taskLut = lut;
+    const Ref<Texture> taskInput = input[0];
+    const Ref<Texture> taskOutput = output[0];
+    const int taskLutSize = lutSize;
+    taskDescriptorSet->Set(0, taskInput);
+    taskDescriptorSet->Set(1, taskOutput);
+    taskDescriptorSet->Set(2, taskLut);
+    asyncComputeThread->Execute<RecordingTask>([
+        taskPipeline, taskDescriptorSet, taskLut, taskInput, taskOutput, taskLutSize, taskUpload]
+        (CommandBuffer *commandBuffer) {
+        if (!commandBuffer)
+        {
+            return;
+        }
+        if (taskUpload)
+        {
+            commandBuffer->MemoryCopy(taskLut, 0, taskUpload, 0, taskUpload->GetSize());
+        }
+        commandBuffer->SetImageLayout(
+            taskOutput,
+            ImageLayout::General,
+            PipelineStage::All,
+            PipelineStage::ComputeShading);
         struct
         {
             int lutSize;
             int lutSize2;
             int lutSize3;
-        } pushConstant = {
-            .lutSize  = lutSize,
-            .lutSize2 = lutSize * lutSize,
-            .lutSize3 = pushConstant.lutSize2 * lutSize
+        } pushConstant{
+            taskLutSize, taskLutSize * taskLutSize, taskLutSize * taskLutSize * taskLutSize
         };
-
-        commandBuffer->SetPipeline(pipeline);
-        commandBuffer->SetDescriptorSet(descriptorSet);
+        commandBuffer->SetPipeline(taskPipeline);
+        commandBuffer->SetDescriptorSet(taskDescriptorSet);
         commandBuffer->PushConstants(ShaderStage::Compute, &pushConstant, sizeof(pushConstant), 0);
-        commandBuffer->Dispatch(nThreadX, nThreadY, 1);
+        commandBuffer->Dispatch((taskOutput->GetWidth() + 31) / 32,
+            (taskOutput->GetHeight() + 31) / 32, 1);
     });
-
-    if (ref)
-    {
-        asyncComputeThread->Execute<ExecutionCompletedTask>([ref] {});
-    }
+    asyncComputeThread->Execute<ExecutionCompletedTask>([
+        taskPipeline, taskDescriptorSet, taskLut, taskInput, taskOutput, taskUpload, taskUploadedLut] {
+        if (taskUpload)
+        {
+            std::lock_guard lock{ taskUploadedLut->mutex };
+            taskUploadedLut->buffer = taskLut;
+        }
+    });
 }
 
 }

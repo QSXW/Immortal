@@ -8,12 +8,17 @@
 
 #include "Filter.h"
 
+#include <memory>
+#include <mutex>
+
 namespace Immortal
 {
 
 class Lut3DFilter : public FilterNode
 {
 public:
+    Ref<FilterNode> CreateExecutionSnapshot() const override { return CopyExecutionSnapshot(*this); }
+
 	enum class Type
 	{
 		Nearest,
@@ -27,22 +32,34 @@ public:
 
 	virtual ~Lut3DFilter() override;
 
+	bool SupportsTransientOutput() const override { return true; }
+
 	void Run(const std::vector<Ref<Texture>> &input, AsyncComputeThread *asyncComputeThread = Graphics::GetAsyncComputeThread()) override;
 
 	bool LoadLutFile(const String &filepath);
+
+	bool SetType(Type type);
 
 	bool Ready() const;
 
 protected:
 	Device *device;
 
-	Ref<DescriptorSet> descriptorSet;
-
 	Ref<Pipeline> pipeline;
 
     Ref<Buffer> lut;
 
     Ref<Buffer> stagingLut;
+
+    // Parameter snapshots share the completed upload of this LUT version.
+    // Selecting a different file creates a new version; old submissions keep
+    // their original buffers until completion.
+    struct UploadedLut
+    {
+        std::mutex mutex;
+        Ref<Buffer> buffer;
+    };
+    std::shared_ptr<UploadedLut> uploadedLut = std::make_shared<UploadedLut>();
 
     Type type;
 
