@@ -360,7 +360,13 @@ Format::Format(VkFormat format) :
     for (size_t i = 0; i < SL_ARRAY_LENGTH(StaticSpace::FormatElementTable); i++)
     {
 		auto &table = StaticSpace::FormatElementTable[i];
-        if (table.vk == format)
+        // Several engine-only decoder formats intentionally have no Vulkan
+        // representation and use VK_FORMAT_UNDEFINED in the lookup table.
+        // They must not make Format(VK_FORMAT_UNDEFINED) resolve to whichever
+        // custom row happens to be last.
+        if (format != VK_FORMAT_UNDEFINED &&
+            table.vk != VK_FORMAT_UNDEFINED &&
+            table.vk == format)
         {
 			v = ValueType(i);
         }
