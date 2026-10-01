@@ -138,6 +138,7 @@ void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
         nullptr,
         &resource
     ));
+    SetState(state);
 
 #ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
     const uint64_t allocationSize = device->Handle()->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;

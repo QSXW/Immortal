@@ -112,7 +112,7 @@ bool DescriptorSet::ResolveDescriptor(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE
 
 void DescriptorSet::Set(uint32_t slot, SuperBuffer *buffer)
 {
-	ClearTextureBinding(slot);
+	ClearResourceBinding(slot);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
 	uint32_t descriptorIndex;
@@ -122,11 +122,12 @@ void DescriptorSet::Set(uint32_t slot, SuperBuffer *buffer)
 	}
 	auto descriptor = InterpretAs<Buffer>(buffer)->GetDescriptor();
 	SetDescriptorSlot(this, descriptors[type], descriptorIndex, D3D12_CPU_DESCRIPTOR_HANDLE(descriptor[rangeType]), type);
+	bufferBindings.push_back({ slot, InterpretAs<Buffer>(buffer), rangeType });
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperBufferView *view)
 {
-	ClearTextureBinding(slot);
+	ClearResourceBinding(slot);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
 	uint32_t descriptorIndex;
@@ -148,10 +149,12 @@ void DescriptorSet::Set(uint32_t slot, SuperBufferView *view)
 	}
 	D3D12_CPU_DESCRIPTOR_HANDLE descriptorHandle = bufferView->GetDescriptor(rangeType);
 	SetDescriptorSlot(this, descriptors[type], descriptorIndex, descriptorHandle, type);
+	bufferBindings.push_back({ slot, InterpretAs<Buffer>(bufferView->GetBuffer()), rangeType });
 }
 
 void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 {
+	ClearResourceBinding(slot);
 	Texture *texture = InterpretAs<Texture>(_texture);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 
@@ -169,6 +172,7 @@ void DescriptorSet::Set(uint32_t slot, SuperTexture *_texture)
 
 void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 {
+	ClearResourceBinding(slot);
 	TextureView *view = InterpretAs<TextureView>(_view);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
@@ -191,6 +195,7 @@ void DescriptorSet::Set(uint32_t slot, SuperTextureView *_view)
 
 void DescriptorSet::SetUavMip(uint32_t slot, SuperTexture *_texture, uint32_t mipSlice)
 {
+	ClearResourceBinding(slot);
 	Texture *texture = InterpretAs<Texture>(_texture);
 	constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	uint32_t descriptorIndex;
@@ -220,14 +225,22 @@ void DescriptorSet::TrackTextureBinding(uint32_t slot, Texture *texture, D3D12_D
 	textureBindings.push_back({ slot, texture, rangeType });
 }
 
-void DescriptorSet::ClearTextureBinding(uint32_t slot)
+void DescriptorSet::ClearResourceBinding(uint32_t slot)
 {
 	for (auto it = textureBindings.begin(); it != textureBindings.end(); ++it)
 	{
 		if (it->slot == slot)
 		{
 			textureBindings.erase(it);
-			return;
+			break;
+		}
+	}
+	for (auto it = bufferBindings.begin(); it != bufferBindings.end(); ++it)
+	{
+		if (it->slot == slot)
+		{
+			bufferBindings.erase(it);
+			break;
 		}
 	}
 }
@@ -245,7 +258,8 @@ void DescriptorSet::Set(uint32_t slot, SuperSampler *sampler)
 
 void DescriptorSet::Set(uint32_t slot, D3D12_CPU_DESCRIPTOR_HANDLE descriptor, D3D12_DESCRIPTOR_HEAP_TYPE type, D3D12_DESCRIPTOR_RANGE_TYPE rangeType)
 {
-	ClearTextureBinding(slot);
+	if (rangeType != D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
+		ClearResourceBinding(slot);
 	uint32_t descriptorIndex;
 	if (!ResolveDescriptor(slot, rangeType, &descriptorIndex))
 	{

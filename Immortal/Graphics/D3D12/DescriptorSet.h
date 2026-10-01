@@ -17,6 +17,7 @@ class Device;
 class Pipeline;
 class DescriptorHeap;
 class Texture;
+class Buffer;
 class IMMORTAL_API DescriptorSet : public SuperDescriptorSet, public NonDispatchableHandle
 {
 public:
@@ -26,6 +27,13 @@ public:
 	{
 		uint32_t slot;
 		Texture *texture;
+		D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
+	};
+
+	struct BufferBinding
+	{
+		uint32_t slot;
+		Buffer *buffer;
 		D3D12_DESCRIPTOR_RANGE_TYPE rangeType;
 	};
 
@@ -66,6 +74,11 @@ public:
 		return textureBindings;
 	}
 
+	const std::vector<BufferBinding> &GetBufferBindings() const
+	{
+		return bufferBindings;
+	}
+
 protected:
 	bool ResolveDescriptor(uint32_t slot, D3D12_DESCRIPTOR_RANGE_TYPE *rangeType, uint32_t *descriptorIndex) const;
 
@@ -73,7 +86,7 @@ protected:
 
 	void TrackTextureBinding(uint32_t slot, Texture *texture, D3D12_DESCRIPTOR_RANGE_TYPE rangeType);
 
-	void ClearTextureBinding(uint32_t slot);
+	void ClearResourceBinding(uint32_t slot);
 
 protected:
 	Pipeline *pipeline;
@@ -85,6 +98,7 @@ protected:
 	uint32_t descriptorCount[MaxDescrpitorHeapType];
 
 	std::vector<TextureBinding> textureBindings;
+	std::vector<BufferBinding> bufferBindings;
 };
 
 }

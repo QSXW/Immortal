@@ -198,18 +198,61 @@ void CommandBuffer::Begin()
 {
 	Reset();
 	descriptorSets.clear();
+	bufferStates.clear();
 	activeBarrier = 0;
 	renderTarget  = nullptr;
 }
 
 void CommandBuffer::End()
 {
+	std::vector<Barrier<Transition>> bufferBarriers;
+	bufferBarriers.reserve(bufferStates.size());
+	for (const auto &[buffer, state] : bufferStates)
+	{
+		if (state != D3D12_RESOURCE_STATE_COMMON)
+		{
+			bufferBarriers.emplace_back(*buffer, state, D3D12_RESOURCE_STATE_COMMON);
+		}
+		buffer->SetState(D3D12_RESOURCE_STATE_COMMON);
+	}
+	// Also support queues submitting several command lists in one call:
+	// implicit buffer decay does not occur between those lists.
+	if (!bufferBarriers.empty())
+	{
+		commandList.ResourceBarrier(bufferBarriers.data(), uint32_t(bufferBarriers.size()));
+	}
+	bufferStates.clear();
 	commandList.Close();
 }
 
 void CommandBuffer::Close()
 {
-	commandList.Close();
+	End();
+}
+
+void CommandBuffer::TransitionBuffer(Buffer *buffer, D3D12_RESOURCE_STATES state)
+{
+	// Upload/readback heaps have fixed GENERIC_READ/COPY_DEST states.
+	if (!buffer || (buffer->GetMemoryType() == MemoryType::Host && !(buffer->GetType() & BufferType::Scratch)) ||
+		(buffer->GetType() & BufferType::AccelerationStructure))
+	{
+		return;
+	}
+	const auto it = bufferStates.try_emplace(buffer, buffer->GetState()).first;
+	auto &previous = it->second;
+	if (previous != state)
+	{
+		Barrier<Transition> barrier{ *buffer, previous, state };
+		commandList.ResourceBarrier(&barrier, 1);
+		previous = state;
+	}
+	else if (state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+	{
+		// In particular, order UAV clears before histogram atomic adds and
+		// one accumulation pass before the next pass reads the same UAV.
+		Barrier<BarrierType::UAV> barrier{ *buffer };
+		commandList.ResourceBarrier(&barrier, 1);
+	}
 }
 
 void CommandBuffer::BeginEvent(const char *pData, size_t size)
@@ -252,6 +295,30 @@ void CommandBuffer::SetPipeline(SuperPipeline *_pipeline)
 void CommandBuffer::SetDescriptorSet(SuperDescriptorSet *_descriptorSet)
 {
 	DescriptorSet *descriptorSet = InterpretAs<DescriptorSet>(_descriptorSet);
+	const auto &bufferBindings = descriptorSet->GetBufferBindings();
+	for (size_t i = 0; i < bufferBindings.size(); ++i)
+	{
+		Buffer *buffer = bufferBindings[i].buffer;
+		bool firstBinding = true;
+		D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+		for (size_t j = 0; j < bufferBindings.size(); ++j)
+		{
+			if (bufferBindings[j].buffer != buffer) continue;
+			if (j < i) firstBinding = false;
+			const auto range = bufferBindings[j].rangeType;
+			state |= range == D3D12_DESCRIPTOR_RANGE_TYPE_UAV
+				? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+				: range == D3D12_DESCRIPTOR_RANGE_TYPE_CBV
+				? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+				: CastShaderResourceState(commandListType,
+					pipeline && pipeline->GetType() == Pipeline::Type::Compute
+						? PipelineStage::ComputeShading : PipelineStage::AllShading);
+		}
+		if (firstBinding)
+		{
+			TransitionBuffer(buffer, state);
+		}
+	}
 	if (pipeline && pipeline->GetType() == Pipeline::Type::Compute)
 	{
 		const auto &bindings = descriptorSet->GetTextureBindings();
@@ -324,6 +391,7 @@ void CommandBuffer::SetVertexBuffers(uint32_t firstSlot, uint32_t bufferCount, S
 	for (size_t i = 0; i < bufferCount; i++)
 	{
 		Buffer *buffer = InterpretAs<Buffer>(ppBuffer[i]);
+		TransitionBuffer(buffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
 		views[i] = {
 		    .BufferLocation = buffer->GetGPUVirtualAddress(),
 			.SizeInBytes    = UINT(buffer->GetSize()),
@@ -337,6 +405,7 @@ void CommandBuffer::SetVertexBuffers(uint32_t firstSlot, uint32_t bufferCount, S
 void CommandBuffer::SetIndexBuffer(SuperBuffer *_0, Format format)
 {
 	Buffer *buffer = InterpretAs<Buffer>(_0);
+	TransitionBuffer(buffer, D3D12_RESOURCE_STATE_INDEX_BUFFER);
 
 	D3D12_INDEX_BUFFER_VIEW view = {
 	    .BufferLocation = buffer->GetGPUVirtualAddress(),
@@ -594,6 +663,7 @@ void CommandBuffer::CopyTextureRegion(SuperTexture *_texture, uint32_t subresour
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
 	Buffer *buffer   = InterpretAs<Buffer>(_buffer);
+	TransitionBuffer(buffer, D3D12_RESOURCE_STATE_COPY_SOURCE);
 
 	D3D12_TEXTURE_COPY_LOCATION srcLocation = {
 		.pResource = *buffer,
@@ -649,6 +719,7 @@ void CommandBuffer::CopyImageToBuffer(SuperBuffer *_buffer, SuperTexture *_textu
 {
 	Texture *texture = InterpretAs<Texture>(_texture);
 	Buffer *buffer   = InterpretAs<Buffer>(_buffer);
+	TransitionBuffer(buffer, D3D12_RESOURCE_STATE_COPY_DEST);
 
 	Format format = texture->SuperTexture::GetFormat();
 	D3D12_TEXTURE_COPY_LOCATION dstLocation = {
@@ -774,13 +845,9 @@ void CommandBuffer::MemoryCopy(SuperBuffer *_dst, uint32_t dstOffset, SuperBuffe
 	Buffer *dst = InterpretAs<Buffer>(_dst);
 	Buffer *src = InterpretAs<Buffer>(_src);
 
-	Barrier<Transition> barrier(*dst, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-
-	commandList.ResourceBarrier(&barrier, 1);
+	TransitionBuffer(src, D3D12_RESOURCE_STATE_COPY_SOURCE);
+	TransitionBuffer(dst, D3D12_RESOURCE_STATE_COPY_DEST);
 	commandList.Handle()->CopyBufferRegion(*dst, dstOffset, *src, srcOffset, size);
-
-	barrier.Swap();
-	commandList.ResourceBarrier(&barrier, 1);
 }
 
 void CommandBuffer::Memset(SuperBuffer *_buffer, const ClearValue *pClearValue, Format format)
@@ -790,7 +857,7 @@ void CommandBuffer::Memset(SuperBuffer *_buffer, const ClearValue *pClearValue, 
 	auto type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 	URef<DescriptorSet> descriptorSet = new DescriptorSet{device, 1, type};
 
-	auto srcDescriptor = buffer->GetDescriptor();
+	const D3D12_CPU_DESCRIPTOR_HANDLE srcDescriptor = buffer->GetDescriptor()[D3D12_DESCRIPTOR_RANGE_TYPE_UAV];
 	auto dstDescriptor = descriptorSet->GetDescriptors(type);
 	device->CopyDescriptors(1, dstDescriptor.descriptor, srcDescriptor, type);
 
@@ -798,8 +865,7 @@ void CommandBuffer::Memset(SuperBuffer *_buffer, const ClearValue *pClearValue, 
 	ID3D12DescriptorHeap *ppDescriptorHeap[2] = { *descriptorHeap };
 	commandList.SetDescriptorHeaps(ppDescriptorHeap, 1);
 
-	Barrier<Transition> barrier(*buffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-	commandList.ResourceBarrier(&barrier, 1);
+	TransitionBuffer(buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	if (format == Format::UINT32)
 	{
 		commandList.Handle()->ClearUnorderedAccessViewUint(
@@ -821,8 +887,6 @@ void CommandBuffer::Memset(SuperBuffer *_buffer, const ClearValue *pClearValue, 
 		    nullptr);
 	}
 
-	barrier.Swap();
-	commandList.ResourceBarrier(&barrier, 1);
 	descriptorSets.emplace_back(std::move(descriptorSet));
 }
 

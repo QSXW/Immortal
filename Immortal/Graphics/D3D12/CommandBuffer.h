@@ -7,6 +7,8 @@
 #include "CommandList.h"
 #include "CommandAllocator.h"
 
+#include <unordered_map>
+
 namespace Immortal
 {
 namespace D3D12
@@ -21,6 +23,7 @@ class GraphicsPipeline;
 class ComputePipeline;
 class RenderTarget;
 class QueryPool;
+class Buffer;
 class IMMORTAL_API CommandBuffer : public SuperCommandBuffer, public NonDispatchableHandle
 {
 public:
@@ -116,6 +119,11 @@ public:
 	}
 
 protected:
+	void TransitionBuffer(Buffer *buffer, D3D12_RESOURCE_STATES state);
+
+	// Buffer states decay at submission boundaries, not between dispatches.
+	std::unordered_map<Buffer *, D3D12_RESOURCE_STATES> bufferStates;
+
 	CommandAllocatorPool allocatorPool;
 
 	CommandList commandList;
