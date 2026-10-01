@@ -2,6 +2,7 @@
 
 #include "Core.h"
 
+#include "Graphics/Types.h"
 #include "Framework/UiPresentScale.h"
 
 #include "Timer.h"
@@ -31,7 +32,14 @@ class ScriptEngine;
 class IMMORTAL_API Application
 {
 public:
-    Application(BackendAPI graphicsBackendAPI, int deviceId, const std::string &title, uint32_t width, uint32_t height, bool borderlessWindow = false);
+    Application(
+        BackendAPI graphicsBackendAPI,
+        int deviceId,
+        const std::string &title,
+        uint32_t width,
+        uint32_t height,
+        bool borderlessWindow = false,
+        SwapchainHDRMode hdrMode = SwapchainHDRMode::Automatic);
 
     virtual ~Application();
 
@@ -109,7 +117,32 @@ public:
 		return uiLayoutScale;
 	}
 
-	/** True when UI is rendered off-screen at GetUiRenderScale() × window resolution and composited with compute. */
+	void SetHDRMode(SwapchainHDRMode value);
+
+	/** Display-only correction; does not alter media processing or export. */
+	void SetHDRCalibration(HDRDisplayCalibration value);
+
+	void SetHDRCalibrationPreview(const HDRCalibrationPreview &value)
+	{
+		hdrCalibrationPreview = value;
+	}
+
+	SwapchainHDRMode GetHDRMode() const
+	{
+		return swapchain ? swapchain->GetHDRMode() : SwapchainHDRMode::Disabled;
+	}
+
+	bool IsHDREnabled() const
+	{
+		return swapchain && swapchain->IsHDR();
+	}
+
+	bool SupportsHDR() const
+	{
+		return swapchain && swapchain->SupportsHDR();
+	}
+
+	/** True when UI is rendered off-screen and composited with compute for scaling or HDR presentation. */
 	bool UsesInternalHiResUi() const;
 
 	/** Recreate internal UI targets and the swapchain MSAA buffer after resize or after SetUiRenderScale. */
@@ -167,7 +200,7 @@ private:
 
     Ref<RenderTarget> MSAARenderTarget;
 
-	/** Off-screen UI at uiRenderScale × swapchain size (Vulkan/D3D12 + compute composite). Same role as {@link MSAARenderTarget} for the swapchain path. */
+	/** Off-screen BGRA8 UI used for scaled presentation and for conversion to an FP16 HDR swapchain. */
 	Ref<RenderTarget> highResolutionRenderTarget;
 
 	Ref<RenderTarget> uiInternalColorRT;
@@ -187,6 +220,14 @@ private:
 	float pendingUiLayoutScale = 1.0f;
 
 	bool uiLayoutScalePending = false;
+
+	SwapchainHDRMode pendingHDRMode = SwapchainHDRMode::Automatic;
+
+	bool hdrModePending = false;
+
+	HDRDisplayCalibration hdrCalibration;
+
+	HDRCalibrationPreview hdrCalibrationPreview;
 
     uint32_t sampleCount = 1;
 

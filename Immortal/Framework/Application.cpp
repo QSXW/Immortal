@@ -30,7 +30,14 @@ static float CanonicalUiScale(float scale)
 	return std::abs(scale - 1.0f) < 0.005f ? 1.0f : scale;
 }
 
-Application::Application(BackendAPI graphicsBackendAPI, int deviceId, const std::string &title, uint32_t width, uint32_t height, bool borderlessWindow) :
+Application::Application(
+    BackendAPI graphicsBackendAPI,
+    int deviceId,
+    const std::string &title,
+    uint32_t width,
+    uint32_t height,
+    bool borderlessWindow,
+    SwapchainHDRMode hdrMode) :
     eventSink{ this },
     name{ title }
 {
@@ -58,7 +65,7 @@ Application::Application(BackendAPI graphicsBackendAPI, int deviceId, const std:
 	Graphics::Execute<AsyncTask>(AsyncTaskType::BeginRecording);
     Graphics::ConstructGlobalVariables();
 
-    swapchain = device->CreateSwapchain(queue, window, Format::BGRA8, bufferCount, SwapchainMode::VerticalSync);
+    swapchain = device->CreateSwapchain(queue, window, Format::BGRA8, bufferCount, SwapchainMode::VerticalSync, hdrMode);
 
 	RefreshUiCompositeTargets();
 
@@ -168,6 +175,23 @@ void Application::SetUiLayoutScale(float scale)
 	uiLayoutScalePending = true;
 }
 
+void Application::SetHDRMode(SwapchainHDRMode value)
+{
+	if (!swapchain || (!hdrModePending && swapchain->GetHDRMode() == value))
+	{
+		return;
+	}
+
+	pendingHDRMode = value;
+	hdrModePending = true;
+}
+
+void Application::SetHDRCalibration(HDRDisplayCalibration value)
+{
+	value.Normalize();
+	hdrCalibration = value;
+}
+
 bool Application::UsesInternalHiResUi() const
 {
 	return highResolutionRenderTarget != nullptr;
@@ -191,7 +215,8 @@ void Application::RebuildUiCompositeTargets(uint32_t swapWidth, uint32_t swapHei
 
 	highResolutionRenderTarget = (sampleCount > 1) ? uiInternalMsaaRT : uiInternalColorRT;
 
-	uiPresentScale.EnsureScratch(device, swapWidth, swapHeight);
+	const Format presentFormat = swapchain->IsHDR() ? Format::R16G16B16A16_SFLOAT : Format::BGRA8;
+	uiPresentScale.EnsureScratch(device, presentFormat, swapWidth, swapHeight);
 }
 
 void Application::RefreshUiCompositeTargets()
@@ -217,10 +242,16 @@ void Application::RefreshUiCompositeTargets()
 	uiInternalColorRT.Reset();
 	uiInternalMsaaRT.Reset();
 
-	if (UiScaleUsesComputePath(device->GetBackendAPI(), uiRenderScale))
+	const bool hdrOutput = swapchain->IsHDR();
+	if (hdrOutput || UiScaleUsesComputePath(device->GetBackendAPI(), uiRenderScale))
 	{
 		if (!uiPresentScale.IsReady() && !uiPresentScale.Build(device))
 		{
+			if (hdrOutput)
+			{
+				LOG::ERR("HDR swapchain requires the ui_present_scale compute shader.");
+				throw RuntimeException("Unable to build HDR UI presentation pipeline");
+			}
 			LOG::WARN("Ui render scale {} ignored: ui_present_scale shader missing or failed to build.", uiRenderScale);
 			uiRenderScale = 1.0f;
 		}
@@ -272,6 +303,16 @@ void Application::OnRender()
 		}
 
 		bool refreshUiTargets = false;
+		if (hdrModePending)
+		{
+			queue->WaitIdle(0xffffffff);
+			if (!swapchain->SetHDRMode(pendingHDRMode))
+			{
+				LOG::WARN("Requested HDR presentation mode is not supported by the current display path.");
+			}
+			hdrModePending = false;
+			RefreshUiCompositeTargets();
+		}
 		if (uiRenderScalePending)
 		{
 			refreshUiTargets = std::abs(pendingUiRenderScale - uiRenderScale) > 1e-6f;
@@ -332,6 +373,8 @@ void Application::OnRender()
 		// clock for them makes UI animations use only the final retry interval
 		// instead of the elapsed time between rendered frames.
 		Time::DeltaTime = timer.tick<Timer::Seconds>();
+		// A chart must be submitted again by visible settings content each frame.
+		hdrCalibrationPreview = {};
 		gui->Begin();
 		gui->Render();
 		gui->End();
@@ -371,7 +414,8 @@ void Application::OnRender()
 			}
 
 			commandBuffer->BeginEvent("ImGui::Render::ScaleComposite");
-			uiPresentScale.Composite(commandBuffer, uiInternalColorRT->GetColorAttachment(0), swapColor, swapColor->GetWidth(), swapColor->GetHeight());
+			uiPresentScale.Composite(commandBuffer, uiInternalColorRT->GetColorAttachment(0), swapColor,
+				swapColor->GetWidth(), swapColor->GetHeight(), swapchain->IsHDR(), hdrCalibration, hdrCalibrationPreview);
 			commandBuffer->EndEvent();
 		}
 		else if (MSAARenderTarget)

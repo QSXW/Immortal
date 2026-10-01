@@ -37,25 +37,30 @@ bool UiPresentScale::Build(Device *device)
 	return built;
 }
 
-void UiPresentScale::EnsureScratch(Device *device, uint32_t dstWidth, uint32_t dstHeight)
+void UiPresentScale::EnsureScratch(Device *device, Format dstFormat, uint32_t dstWidth, uint32_t dstHeight)
 {
 	if (!device || dstWidth == 0 || dstHeight == 0)
 	{
 		return;
 	}
 
-	if (scratch && scratchW == dstWidth && scratchH == dstHeight)
+	if (scratch &&
+	    static_cast<Format::ValueType>(scratchFormat) == static_cast<Format::ValueType>(dstFormat) &&
+	    scratchW == dstWidth && scratchH == dstHeight)
 	{
 		return;
 	}
 
 	scratch.Reset();
+	scratchFormat = dstFormat;
 	scratchW = dstWidth;
 	scratchH = dstHeight;
-	scratch = device->CreateTexture(Format::BGRA8, dstWidth, dstHeight, 1, 1, TextureType::Storage);
+	scratch = device->CreateTexture(dstFormat, dstWidth, dstHeight, 1, 1, TextureType::Storage);
 }
 
-void UiPresentScale::Composite(CommandBuffer *commandBuffer, Texture *internalColor, Texture *swapchainColor, uint32_t dstWidth, uint32_t dstHeight)
+void UiPresentScale::Composite(CommandBuffer *commandBuffer, Texture *internalColor, Texture *swapchainColor,
+	uint32_t dstWidth, uint32_t dstHeight, bool hdrOutput,
+	const HDRDisplayCalibration &calibration, const HDRCalibrationPreview &preview)
 {
 	if (!commandBuffer || !internalColor || !swapchainColor || !scratch || !IsReady() || dstWidth == 0 || dstHeight == 0)
 	{
@@ -66,9 +71,14 @@ void UiPresentScale::Composite(CommandBuffer *commandBuffer, Texture *internalCo
 	{
 		uint32_t dstW;
 		uint32_t dstH;
-		uint32_t pad0;
-		uint32_t pad1;
-	} push{ dstWidth, dstHeight, 0, 0 };
+		uint32_t hdrOutput;
+		float sdrWhiteScale;
+		float gamma;
+		float padding[3];
+		HDRCalibrationPreview preview;
+	} push{ dstWidth, dstHeight, hdrOutput ? 1u : 0u,
+		calibration.paperWhiteNits / 80.0f, calibration.gamma, {}, preview };
+	static_assert(sizeof(Push) == 64, "UI presentation constants must match ui_present_scale.hlsl");
 
 	commandBuffer->BeginEvent("UiPresentScale::Composite");
 
