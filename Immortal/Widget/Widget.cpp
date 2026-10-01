@@ -315,7 +315,7 @@ bool WDockerSpace::Draw()
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 		// ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,      { 0.0f, 0.0f });
-		ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 4.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 8.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize, 0.0f);
 		window_flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove;
 		window_flags |= ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;

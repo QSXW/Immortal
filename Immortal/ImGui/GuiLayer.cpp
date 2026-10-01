@@ -274,7 +274,10 @@ void GuiLayer::OnAttach()
     style.ScrollbarRounding    = 0.0f;
     style.ScrollbarSize        = 16.0f;
     style.DockingSeparatorSize = 1.2f;
-	style.TabRounding            = 0.0f;
+	style.DockingTabBarUnified    = true;
+	style.DockingTabBarFontSize   = 20.0f;
+	style.DockingTabBarPadding    = ImVec2{ 12.0f, 1.0f }; // 20 px text + 2 px padding = 22 px tabs.
+	style.TabRounding            = 8.0f;
 	style.TabBorderSize          = 0.0f;
 	style.TabBarBorderSize       = 0.0f;
 	style.TabBarOverlineSize     = 2.0f;
@@ -709,10 +712,10 @@ void GuiLayer::Render()
 		    { ImGuiCol_Tab,                   0xff222222},
 		    { ImGuiCol_TabHovered,            0xff2d2d2d},
 		    { ImGuiCol_TabSelected,           0xff222222},
-		    { ImGuiCol_TabSelectedOverline,   0xffff8844},
+		    { ImGuiCol_TabSelectedOverline,   IM_COL32(96, 165, 250, 255)},
 		    { ImGuiCol_TabDimmed,             0xff222222},
 		    { ImGuiCol_TabDimmedSelected,     0xff222222},
-		    { ImGuiCol_TabDimmedSelectedOverline, 0xff5a5a5a},
+		    { ImGuiCol_TabDimmedSelectedOverline, IM_COL32(96, 165, 250, 110)},
             { ImGuiCol_ScrollbarBg,          0x0},
             { ImGuiCol_ScrollbarGrab,        0x88444444},
             { ImGuiCol_ScrollbarGrabHovered, 0xdd444444},
