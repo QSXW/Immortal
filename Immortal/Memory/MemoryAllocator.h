@@ -14,12 +14,16 @@
 #include "Shared/IObject.h"
 #include <array>
 #include <atomic>
+#include <cstdint>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
 
+#ifdef _DEBUG
 #define IMMORTRAL_ENABLE_MEMORY_PROFILE
+#endif
 
 #define FORWARD_NEW2MALLOC  void *operator new(size_t size) { return malloc(size); }
 #define FORWARD_DELETE2FREE void operator delete(void *ptr) { free(ptr); }
@@ -75,12 +79,36 @@ struct StackTraceStats
 
     size_t liveAllocationCount = 0;
 
+    size_t freedAllocationCount = 0;
+
+    size_t peakLiveAllocationCount = 0;
+
     size_t liveSize = 0;
+
+    size_t peakLiveSize = 0;
+
+    size_t totalSize = 0;
+
+    size_t freedSize = 0;
+
+    size_t minimumAllocationSize = std::numeric_limits<size_t>::max();
+
+    size_t maximumAllocationSize = 0;
+
+    uint64_t totalHoldTime = 0;
+
+    uint64_t maximumHoldTime = 0;
+
+    uint64_t liveHoldTime = 0;
+
+    double byteHoldTime = 0;
 };
 
 struct AllocationInfo
 {
     size_t size;
+
+    uint64_t allocatedAt;
 
 #ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
     StackTraceStats *stackTrace;
@@ -102,6 +130,13 @@ public:
 };
 
 #ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+// Returns a profiling token, independent of the native resource address.
+uint64_t MemoryProfileRecordExternalAllocation(const char *category, uint64_t size, const char *description = nullptr) noexcept;
+
+void MemoryProfileRecordExternalRelease(uint64_t token) noexcept;
+
+void MemoryProfileSetExternalName(uint64_t token, const char *name) noexcept;
+
 class StackTraceRecords : public std::unordered_map<
     StackTrace,
     StackTraceStats,
@@ -129,6 +164,8 @@ struct AllocationEvent
     uintptr_t address = 0;
 
     size_t size = 0;
+
+    uint64_t timestamp = 0;
 
     StackTrace stackTrace;
 };
@@ -188,6 +225,12 @@ private:
 };
 #endif
 
+#ifndef IMMORTRAL_ENABLE_MEMORY_PROFILE
+inline uint64_t MemoryProfileRecordExternalAllocation(const char *, uint64_t, const char * = nullptr) noexcept { return 0; }
+inline void MemoryProfileRecordExternalRelease(uint64_t) noexcept {}
+inline void MemoryProfileSetExternalName(uint64_t, const char *) noexcept {}
+#endif
+
 class MemoryAllocator
 {
 public:
@@ -226,6 +269,8 @@ private:
     std::atomic_bool workerRunning = false;
 
     std::atomic_uint64_t queueVersion = 0;
+
+    uint64_t profileStartedAt = 0;
 
     std::thread worker;
 #else

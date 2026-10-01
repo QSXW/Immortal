@@ -7,6 +7,7 @@
 #include "Render/Graphics.h"
 #include "Script/ScriptEngine.h"
 #include "Graphics/AsyncCompute.h"
+#include "Memory/MemoryAllocator.h"
 
 namespace Immortal
 {
@@ -73,6 +74,7 @@ Application::Application(BackendAPI graphicsBackendAPI, int deviceId, const std:
 Application::~Application()
 {
 	timer.Stop();
+	MemoryAllocator::Instance.Release();
 
     for (auto &layer : layerStack)
     {

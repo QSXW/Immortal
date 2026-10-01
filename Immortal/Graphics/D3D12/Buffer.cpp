@@ -1,10 +1,31 @@
 #include "Buffer.h"
 #include "Device.h"
+#include "Memory/MemoryAllocator.h"
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+#include <cstdio>
+#endif
 
 namespace Immortal
 {
 namespace D3D12
 {
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+static const char *MemoryProfileBufferCategory(D3D12_HEAP_TYPE heapType)
+{
+    switch (heapType)
+    {
+    case D3D12_HEAP_TYPE_DEFAULT:
+        return "d3d12.buffer.default";
+    case D3D12_HEAP_TYPE_UPLOAD:
+        return "d3d12.buffer.upload";
+    case D3D12_HEAP_TYPE_READBACK:
+        return "d3d12.buffer.readback";
+    default:
+        return "d3d12.buffer.other";
+    }
+}
+#endif
 
 Buffer::Buffer() :
     Super{},
@@ -32,6 +53,9 @@ Buffer::~Buffer()
 			descriptor,
 			ResourceDescriptorCount);
     }
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+	MemoryProfileRecordExternalRelease(memoryProfileToken);
+#endif
 }
 
 void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
@@ -114,6 +138,14 @@ void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
         nullptr,
         &resource
     ));
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+    const uint64_t allocationSize = device->Handle()->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+    char description[128]{};
+    std::snprintf(description, sizeof(description), "requested_bytes=%llu flags=%u",
+        static_cast<unsigned long long>(desc.Width), static_cast<unsigned>(desc.Flags));
+    memoryProfileToken = MemoryProfileRecordExternalAllocation(MemoryProfileBufferCategory(heapProperties.Type), allocationSize, description);
+#endif
 
     virtualAddress = resource->GetGPUVirtualAddress();
 
@@ -212,6 +244,9 @@ void Buffer::Unmap()
 
 void Buffer::SetName(const char *name)
 {
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+	MemoryProfileSetExternalName(memoryProfileToken, name);
+#endif
 	resource->SetName(std::filesystem::path(name).wstring().c_str());
 }
 

@@ -55,6 +55,9 @@ protected:
     DescriptorHeap *descriptorHeap;
 
     DescriptorHeap *uavDescriptorHeap;
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+	uint64_t memoryProfileToken = 0;
+#endif
 };
 
 }

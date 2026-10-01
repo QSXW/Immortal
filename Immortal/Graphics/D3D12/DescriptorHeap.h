@@ -43,10 +43,17 @@ public:
     {
 		std::swap(handle,    other.handle   );
 		std::swap(increment, other.increment);
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+		std::swap(memoryProfileToken, other.memoryProfileToken);
+#endif
     }
 
 protected:
     uint32_t increment = 0;
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+    uint64_t memoryProfileToken = 0;
+#endif
 };
 
 }

@@ -3,11 +3,32 @@
 #include "Device.h"
 #include "Barrier.h"
 #include "Buffer.h"
+#include "Memory/MemoryAllocator.h"
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+#include <cstdio>
+#endif
 
 namespace Immortal
 {
 namespace D3D12
 {
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+static const char *MemoryProfileTextureCategory(D3D12_HEAP_TYPE heapType)
+{
+    switch (heapType)
+    {
+    case D3D12_HEAP_TYPE_DEFAULT:
+        return "d3d12.texture.default";
+    case D3D12_HEAP_TYPE_UPLOAD:
+        return "d3d12.texture.upload";
+    case D3D12_HEAP_TYPE_READBACK:
+        return "d3d12.texture.readback";
+    default:
+        return "d3d12.texture.other";
+    }
+}
+#endif
 
 static DXGI_FORMAT GetDepthResourceFormat(DXGI_FORMAT format)
 {
@@ -139,6 +160,15 @@ void Texture::Construct(Format _format, uint32_t width, uint32_t height, uint16_
         &resource
         ));
 
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+    const uint64_t allocationSize = device->Handle()->GetResourceAllocationInfo(0, 1, &resourceDesc).SizeInBytes;
+    char description[192]{};
+    std::snprintf(description, sizeof(description), "%ux%u array=%u mips=%u dxgi_format=%u samples=%u flags=%u",
+        width, height, arrayLayers, resourceDesc.MipLevels, static_cast<unsigned>(resourceDesc.Format),
+        resourceDesc.SampleDesc.Count, static_cast<unsigned>(resourceDesc.Flags));
+    memoryProfileToken = MemoryProfileRecordExternalAllocation(MemoryProfileTextureCategory(props.Type), allocationSize, description);
+#endif
+
     if (resourceDesc.SampleDesc.Count == 1)
     {
         if (type & TextureType::DepthStencilAttachment)
@@ -187,6 +217,9 @@ Texture::~Texture()
 	}
 
 	resource.Reset();
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+	MemoryProfileRecordExternalRelease(memoryProfileToken);
+#endif
 }
 
 void Texture::ConstructDepthShaderResourceView()
@@ -325,6 +358,9 @@ void Texture::ConstructShaderResourceView()
 
 void Texture::SetName(const char *name)
 {
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+	MemoryProfileSetExternalName(memoryProfileToken, name);
+#endif
 	resource->SetName(std::filesystem::path(name).wstring().c_str());
 }
 
