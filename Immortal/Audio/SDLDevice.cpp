@@ -18,6 +18,11 @@ namespace SDLAudio
 namespace
 {
 
+// Keep the audio clock latency below the 40 ms minimum video sync threshold.
+// 1024 samples at 48 kHz is just over 21 ms; ffplay accounts for two such
+// periods and can therefore misclassify a steady 23.976 fps stream as drift.
+static constexpr int kAudioCallbackSamples = 512;
+
 static ::Immortal::Format MapSdlToFormat(Uint16 f)
 {
 	switch (f)
@@ -176,7 +181,7 @@ bool Device::OpenDevice(const AudioDeviceInfo &deviceInfo)
 	want.freq     = 48000;
 	want.format   = AUDIO_F32SYS;
 	want.channels = 2;
-	want.samples  = 1024;
+	want.samples  = kAudioCallbackSamples;
 
 	const char *devName = nullptr;
 	if (preferredDeviceIndex >= 0)
@@ -441,7 +446,7 @@ void AudioStream::Start(const PFN_AudioStreamPlayCallback &value)
 	want.freq     = df.sampleRate > 0 ? df.sampleRate : 48000;
 	want.format   = MapFormatToSdl(df.format);
 	want.channels = df.channels > 0 ? (Uint8)df.channels : 2;
-	want.samples  = 1024;
+	want.samples  = kAudioCallbackSamples;
 	want.callback = SdlAudioCallback;
 	want.userdata = this;
 

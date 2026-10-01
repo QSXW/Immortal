@@ -7,6 +7,7 @@
 #include "WASAPI.h"
 #include "String/IString.h"
 
+#include <algorithm>
 #include <functiondiscoverykeys_devpkey.h>
 
 namespace Immortal
@@ -143,7 +144,11 @@ bool AudioStream::OpenStream()
 {
 	WASAPI_CHECK(audioClient->GetMixFormat(&waveFormat));
 
-	WASAPI_CHECK(audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, REFTIMES_PER_SEC, 0, waveFormat, NULL));
+	// Keep the shared-mode queue close to the 20 ms callback period used by
+	// AudioStream::Start.  A one-second queue makes the ffplay audio clock look
+	// almost a second behind video and causes the sync code to halve playback.
+	static constexpr REFERENCE_TIME kAudioBufferDuration = REFTIMES_PER_MILLISEC * 40;
+	WASAPI_CHECK(audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, kAudioBufferDuration, 0, waveFormat, NULL));
 
 	WASAPI_CHECK(audioClient->GetService(IID_PPV_ARGS(&renderClient)));
 
@@ -216,12 +221,16 @@ AudioFormat AudioStream::GetFormat()
 
 uint32_t AudioStream::FfplayAudioHwBufferBytes() const
 {
-	const uint32_t framesPerBuffer = bufferSize;
-	if (!framesPerBuffer || !bytePerSample)
+	if (!waveFormat || !waveFormat->nSamplesPerSec || !bytePerSample)
 	{
 		return 0;
 	}
-	return (framesPerBuffer * uint32_t(bytePerSample)) / 2u;
+
+	// AudioStream::Start supplies 20 ms chunks, matching SDL's hardware
+	// period used by the ffplay clock calculation (which accounts for two
+	// periods).  Do not report the whole WASAPI ring here.
+	const uint32_t framesPerPeriod = std::max<uint32_t>(1, waveFormat->nSamplesPerSec / 50u);
+	return framesPerPeriod * uint32_t(bytePerSample);
 }
 
 bool AudioStream::OnDeviceChanged(IAudioDevice *_device)
