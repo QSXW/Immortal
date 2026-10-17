@@ -1,6 +1,12 @@
 function(target_link_runtime target_name project_binary_directory)
     message(STATUS "Copy Immortal Runtime for target - ${target_name}")
-    file(COPY ${IMMORTAL_ASSET_DIR} DESTINATION ${project_binary_directory})
+    execute_process(COMMAND ${CMAKE_COMMAND}
+        "-DSRC=${IMMORTAL_ASSET_DIR}" "-DDST=${project_binary_directory}/Assets"
+        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/stage_assets.cmake"
+        RESULT_VARIABLE _asset_stage_result)
+    if(NOT _asset_stage_result EQUAL 0)
+        message(FATAL_ERROR "Immortal asset staging failed")
+    endif()
     file(COPY ${IMMORTAL_RUNTIME} DESTINATION ${project_binary_directory})
     if (AgilitySDK_SHARED)
         file(COPY ${AgilitySDK_SHARED} DESTINATION ${project_binary_directory}/D3D12)
@@ -28,8 +34,10 @@ function(immortal_target_link_runtime_dependency target_name)
 	endforeach()
 	set(_runtime_copy_cmds
 		${_dll_copy_cmds}
-		COMMAND ${CMAKE_COMMAND} -E
-			copy_directory ${IMMORTAL_ASSET_DIR} $<TARGET_FILE_DIR:${target_name}>/Assets)
+        COMMAND ${CMAKE_COMMAND}
+            "-DSRC=${IMMORTAL_ASSET_DIR}"
+            "-DDST=$<TARGET_FILE_DIR:${target_name}>/Assets"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/stage_assets.cmake")
 	if(AgilitySDK_SHARED)
 		file(GLOB _agility_runtime_files "${AgilitySDK_SHARED}/*")
 		foreach(_agility_rt ${_agility_runtime_files})
@@ -79,7 +87,8 @@ function(add_shader_library TARGET)
         set(ARG_RUNTIME_HLSL "")
     endif()
     if(NOT ARG_HLSL_OUTPUT_DIR)
-        set(ARG_HLSL_OUTPUT_DIR "${ARG_OUTPUT_DIR}")
+        get_filename_component(_shader_output_root "${ARG_OUTPUT_DIR}" DIRECTORY)
+        set(ARG_HLSL_OUTPUT_DIR "${_shader_output_root}/hlsl")
     endif()
     if(NOT ARG_SPIRV_OUTPUT_DIR)
         get_filename_component(_shader_output_root "${ARG_OUTPUT_DIR}" DIRECTORY)
@@ -130,7 +139,12 @@ function(add_shader_library TARGET)
         set(_stage_hlsl_comment "Stage runtime-only HLSL sources -> ${ARG_HLSL_OUTPUT_DIR}")
     endif()
 
-    set(_copy_hlsl_cmds "")
+    if(ARG_HLSL_OUTPUT_DIR STREQUAL ARG_OUTPUT_DIR OR ARG_HLSL_OUTPUT_DIR STREQUAL ARG_SPIRV_OUTPUT_DIR)
+        message(FATAL_ERROR "HLSL source staging must be separate from compiled shader output")
+    endif()
+    set(_copy_hlsl_cmds
+        COMMAND ${CMAKE_COMMAND} "-DDST=${ARG_HLSL_OUTPUT_DIR}"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/clean_shader_source_output.cmake")
     foreach(_hf ${_hlsl_glob})
         get_filename_component(_hname "${_hf}" NAME)
         list(FIND _staged_hlsl_files "${_hf}" _staged_hlsl_index)
