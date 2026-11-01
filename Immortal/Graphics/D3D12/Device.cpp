@@ -519,13 +519,15 @@ Pipeline *Device::GetPipeline(const std::string &name)
 	URef<Pipeline> pipeline = new ComputePipeline{ this, shader };
 
 	std::unique_lock lock{ pipelineMutex };
-	pipelines[name] = std::move(pipeline);
 
-	return pipelines[name];
+
+	auto [it, inserted] = pipelines.try_emplace(name, std::move(pipeline));
+	return it->second;
 }
 
 Sampler *Device::GetSampler(Filter filter)
 {
+	std::unique_lock lock{ pipelineMutex };
 	if (filter == Filter::Nearest)
 	{
 		if (!samplers.nearest)

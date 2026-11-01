@@ -5,6 +5,7 @@
 #include "RenderTarget.h"
 #include "Instance.h"
 #include <ImmortalConfig.h>
+#include <stdexcept>
 
 #if HAVE_AGILITY_SDK
 #include <d3dx12/d3dx12_state_object.h>
@@ -487,6 +488,10 @@ ComputePipeline::ComputePipeline(Device *device, SuperShader *shader) :
 ComputePipeline::ComputePipeline(Device *device, Shader *shader) :
     Pipeline{ device, Type::Compute }
 {
+    if (!shader)
+    {
+        throw std::invalid_argument("Cannot create a D3D12 compute pipeline without a shader.");
+    }
     auto byteCodes = shader->GetByteCodes();
 
     ConstructRootSignature(&shader, 1);

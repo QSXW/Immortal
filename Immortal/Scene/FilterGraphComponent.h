@@ -34,6 +34,23 @@ public:
 
     std::shared_ptr<FilterGraphComponent> CreateExecutionSnapshot() const;
 
+
+
+    void SetPreviewCaching(bool value) { previewCaching = value; }
+
+
+    void SetPreviewBaseNode(const Ref<FilterNode> &node) { previewBaseNode = node; }
+
+
+    void ResetPreviewCache() { completedTextureCache = std::make_shared<CompletedTextureCache>(); }
+
+
+
+
+
+    using ProfileCallback = std::function<void(const char *, const FilterNode *, bool, AsyncComputeThread *)>;
+    ProfileCallback profileCallback;
+
 	template <class T, class... Args>
 	Ref<FilterNode> &Insert(int index, Args &&...args)
 	{
@@ -151,6 +168,7 @@ public:
 	std::vector<Ref<FilterNode>> nodes;
 
     Ref<FilterNode> outputTransformNode;
+    Ref<FilterNode> previewBaseNode;
 
 	size_t maxNodeLength;
 
@@ -171,6 +189,9 @@ public:
     struct ExecutionResources
     {
         std::vector<Ref<Texture>> reusableTextures;
+
+
+        std::vector<Ref<Texture>> retainedTextures;
         std::unordered_set<Texture *> ownedTextures;
         std::unordered_map<Texture *, FilterNode *> producers;
         std::unordered_map<Texture *, TextureType> textureTypes;
@@ -186,14 +207,30 @@ public:
     {
         std::mutex mutex;
         std::vector<CachedTexture> textures;
+
+
+        std::vector<CachedTexture> presentationTextures;
+        uint64_t textureAllocations = 0;
+        uint64_t textureReuses = 0;
+        Ref<Texture> previewSource;
+        Format previewFormat = Format::None;
+        bool previewMipmaps = true;
+        std::vector<Ref<FilterNode>> previewState;
+        std::vector<Ref<Texture>> baseOutputs;
+        size_t baseLength = 0;
+        std::vector<Ref<Texture>> prefixOutputs;
+        size_t prefixLength = 0;
+        std::vector<Ref<Texture>> previewOutputs;
         uint32_t sourceWidth = 0;
         uint32_t sourceHeight = 0;
         Format sourceFormat = Format::None;
         uint64_t generation = 0;
     };
 
-    // Only completed, exclusively owned intermediates can be reused across
-    // submissions. Published outputs and external sources never enter here.
+    bool previewCaching = false;
+
+
+
     std::shared_ptr<CompletedTextureCache> completedTextureCache =
         std::make_shared<CompletedTextureCache>();
 

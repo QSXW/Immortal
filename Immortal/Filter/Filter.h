@@ -10,6 +10,8 @@
 #include "Render/Graphics.h"
 
 #include <functional>
+#include <cstring>
+#include <type_traits>
 #include <utility>
 namespace Immortal
 {
@@ -80,6 +82,18 @@ public:
     {
         return false;
     }
+
+
+
+
+    virtual bool HasSameExecutionState(const FilterNode &other) const
+    {
+        return false;
+    }
+
+
+
+    virtual bool CanCacheExecutionResult() const { return true; }
 
     virtual const std::vector<Ref<Texture>> &GetOutput() const
     {
@@ -177,6 +191,14 @@ public:
     }
 
 protected:
+    template <class T>
+    static bool SameParameterBytes(const T &a, const T &b)
+    {
+        static_assert(std::is_trivially_copyable_v<T>);
+
+        return std::memcmp(&a, &b, sizeof(T)) == 0;
+    }
+
     template <class T>
     static Ref<FilterNode> CopyExecutionSnapshot(const T &source)
     {

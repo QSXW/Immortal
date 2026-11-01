@@ -6,6 +6,8 @@
 
 #include "DisplayOrientationFilter.h"
 
+#include <string>
+
 namespace Immortal
 {
 
@@ -37,9 +39,15 @@ void DisplayOrientationFilter::Run(const std::vector<Ref<Texture>> &input, Async
 		return;
 	}
 
+
+
+    const std::string pipelineName = "display_orientation." + std::to_string(hflip) + "." +
+        std::to_string(vflip) + "." + std::to_string(anticlockwiseRotation);
+    if (!pipeline)
+        pipeline = Graphics::GetPipeline(pipelineName);
 	if (!pipeline)
 	{
-		Stream stream{"Assets/Shaders/hlsl/flip.hlsl", StreamMode::Read};
+		Stream stream{String{ "Assets/Shaders/hlsl/flip.hlsl", StringEncoding::ASCII }, StreamMode::Read};
 		if (!stream.Readable())
 		{
 			LOG::ERR("Failed to open `{}`", stream.GetFilePath());
@@ -76,7 +84,8 @@ void DisplayOrientationFilter::Run(const std::vector<Ref<Texture>> &input, Async
 
 		URef<Shader> shader = device->CreateShader("Flip", ShaderStage::Compute, source, "Flip", macros, numMacro);
 		pipeline = device->CreateComputePipeline(shader);
-
+        if (pipeline)
+            Graphics::StorePipeline(pipelineName, pipeline);
 	}
 
     if (!pipeline) return;
