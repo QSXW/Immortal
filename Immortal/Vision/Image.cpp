@@ -109,7 +109,16 @@ Codec *SelectSuitableCodec(const std::string &path, bool decoder, const ImageEnc
     case FileFormat::PNG:
 #if HAVE_PNG
 		return new PNGCodec{info};
+#elif HAVE_FFMPEG
+
+
+        if (!decoder)
+        {
+            return new FFPngCodec;
+        }
 #endif
+        return new STBCodec;
+
     case FileFormat::HDR:
         return new STBCodec;
 

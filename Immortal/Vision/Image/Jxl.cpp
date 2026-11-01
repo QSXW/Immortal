@@ -3,6 +3,7 @@
 
 #if HAVE_JXL
 #include <jxl/decode.h>
+#include <jxl/version.h>
 #include <jxl/encode.h>
 #include <jxl/thread_parallel_runner.h>
 #include <jxl/resizable_parallel_runner.h>
@@ -233,7 +234,7 @@ CodecError JxlCodec::Decode(const CodedFrame &codedFrame)
 
     JxlDecoderWrapper decoder{};
     JxlDecoderStatus status;
-	status = decoder.SubscribeEvents(JXL_DEC_BASIC_INFO | JXL_DEC_FULL_IMAGE);
+	status = decoder.SubscribeEvents(JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING | JXL_DEC_FULL_IMAGE);
 	if (status != JxlDecoderStatus::JXL_DEC_SUCCESS)
     {
 		LOG::ERR("[Jxl] Failed to subscribe events - {}", (int)status);
@@ -258,6 +259,38 @@ CodecError JxlCodec::Decode(const CodedFrame &codedFrame)
 	
 	JxlPixelFormat format = { 4, info.bits_per_sample == 16  ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, TextureAlignment };
 	picture = Picture{ info.xsize, info.ysize,  info.bits_per_sample == 16 ? Format::RGBA16 : Format::RGBA8, true };
+	if (decoder.ProcessInput() != JXL_DEC_COLOR_ENCODING)
+	{
+		LOG::ERR("[Jxl] Failed to decode color encoding");
+		return CodecError::ExternalFailed;
+	}
+	size_t profileSize = 0;
+#if JPEGXL_NUMERIC_VERSION < JPEGXL_COMPUTE_NUMERIC_VERSION(0, 9, 0)
+	status = JxlDecoderGetICCProfileSize(decoder.handle, &format, JXL_COLOR_PROFILE_TARGET_DATA, &profileSize);
+#else
+	status = JxlDecoderGetICCProfileSize(decoder.handle, JXL_COLOR_PROFILE_TARGET_DATA, &profileSize);
+#endif
+	if (status != JXL_DEC_SUCCESS || profileSize == 0 || profileSize > 64u * 1024u * 1024u)
+	{
+		LOG::ERR("[Jxl] Invalid decoded ICC profile size");
+		return CodecError::CorruptedBitstream;
+	}
+	auto icc = picture.AllocateProperty<ICCProfileProperty>();
+	if (!icc) return CodecError::OutOfMemory;
+	icc->profile.resize(profileSize);
+#if JPEGXL_NUMERIC_VERSION < JPEGXL_COMPUTE_NUMERIC_VERSION(0, 9, 0)
+	status = JxlDecoderGetColorAsICCProfile(decoder.handle, &format, JXL_COLOR_PROFILE_TARGET_DATA,
+	    icc->profile.data(), icc->profile.size());
+#else
+	status = JxlDecoderGetColorAsICCProfile(decoder.handle, JXL_COLOR_PROFILE_TARGET_DATA,
+	    icc->profile.data(), icc->profile.size());
+#endif
+	if (status != JXL_DEC_SUCCESS)
+	{
+		LOG::ERR("[Jxl] Failed to read decoded ICC profile");
+		return CodecError::ExternalFailed;
+	}
+
 	if (decoder.ProcessInput() != JXL_DEC_NEED_IMAGE_OUT_BUFFER ||
 	    decoder.SetImageOutBuffer(&format, picture.GetData(), picture.GetStride(0) * picture.GetHeight()) != JXL_DEC_SUCCESS ||
 	    decoder.ProcessInput() != JXL_DEC_FULL_IMAGE)
@@ -398,8 +431,11 @@ CodecError JxlCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 	    .rendering_intent  = JXL_RENDERING_INTENT_RELATIVE,
 	};
 
-	//JxlColorEncodingSetToSRGB(&colorEncoding, info.num_color_channels == 1);
-	if (encoder.SetColorEncoding(&colorEncoding) != JXL_ENC_SUCCESS)
+	const auto icc = picture.GetProperty<ICCProfileProperty>();
+	const JxlEncoderStatus colorStatus = icc && !icc->profile.empty()
+	    ? JxlEncoderSetICCProfile(encoder.handle, icc->profile.data(), icc->profile.size())
+	    : encoder.SetColorEncoding(&colorEncoding);
+	if (colorStatus != JXL_ENC_SUCCESS)
 	{
 		LOG::ERR("Failed to set color encoding - {}", encoder.GetError());
 		return CodecError::ExternalFailed;

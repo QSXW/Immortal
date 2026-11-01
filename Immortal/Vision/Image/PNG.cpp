@@ -252,11 +252,17 @@ CodecError PNGCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 
 	for (uint32_t r = 0; r < height; r++)
 	{
+		if (encodeInfo.listener && encodeInfo.listener->IsCanceled())
+		{
+			png_destroy_write_struct(&png, &info);
+			codedFrame = {};
+			return CodecError::ExternalFailed;
+		}
 		uint8_t *row = &picture.GetData()[r * picture.GetStride()];
 		png_write_row(png, row);
 		if (this->encodeInfo.listener)
 		{
-			this->encodeInfo.listener->SetProgress((float)r / height);
+			this->encodeInfo.listener->SetProgress(float(r + 1) / height);
 		}
 	}
 

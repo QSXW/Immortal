@@ -2652,6 +2652,16 @@ CodecError FFCodec::GetPicture(Picture &picture)
 					: frameTransfer);
 			CopyHDRFrameSideData(frame, picture);
 
+            const AVFrameSideData *iccData = av_frame_get_side_data(frame, AV_FRAME_DATA_ICC_PROFILE);
+            if (iccData && iccData->data && iccData->size > 0 && iccData->size <= 64u * 1024u * 1024u)
+            {
+                if (auto *icc = picture.AllocateProperty<ICCProfileProperty>())
+                {
+                    icc->profile.assign(iccData->data, iccData->data + iccData->size);
+                }
+            }
+
+
 			const AVFrameSideData *doviRpu = av_frame_get_side_data(
 				frame,
 				AV_FRAME_DATA_DOVI_RPU_BUFFER);
@@ -3867,6 +3877,10 @@ CodecError FFImageCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 	    .timeBase  = {1, 1}};
 
 	FFCodec codec{info};
+	if (!codec.GetHandle())
+	{
+		return CodecError::ExternalFailed;
+	}
 
 	CodecError err = codec.Encode(picture, codedFrame);
 	if (err != CodecError::Success)

@@ -689,30 +689,32 @@ CodecError BMPCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 	std::string desc;
 
 	int profilePadding = 0;
-	ICCProfile profile{"Assets/ICC/Sony_AdobeRGB_1998.icc"};
 	std::vector<uint8_t> icc;
-	if (!profile)
+	if (const auto suppliedProfile = picture.GetProperty<ICCProfileProperty>();
+	    suppliedProfile && !suppliedProfile->profile.empty())
 	{
-		CLOG_ERROR("Failed to load icc file");
+		icc = suppliedProfile->profile;
+		desc = suppliedProfile->description;
 	}
 	else
 	{
-		icc = profile.SaveProfileToMemory();
-		if (!icc.empty())
+		ICCProfile profile{"Assets/ICC/Sony_AdobeRGB_1998.icc"};
+		if (!profile)
 		{
-			desc = profile.GetDescription();
-
-			int profileSize = (int) icc.size();
-			profilePadding = (profileSize & 3);
-			if (profilePadding > 0)
-			{
-				profilePadding = 4 - profilePadding;
-			}
-
-			int totalProfileSize = profileSize + profilePadding;
-			fh.bfSize        += totalProfileSize;
-			h.bV5ProfileSize += totalProfileSize;
+			CLOG_ERROR("Failed to load icc file");
 		}
+		else
+		{
+			icc = profile.SaveProfileToMemory();
+			desc = profile.GetDescription();
+		}
+	}
+	if (!icc.empty())
+	{
+		const int profileSize = static_cast<int>(icc.size());
+		profilePadding = (4 - (profileSize & 3)) & 3;
+		fh.bfSize += profileSize + profilePadding;
+		h.bV5ProfileSize = profileSize;
 	}
 
 	PutData(buf, &fh.bfType,      sizeof(uint16_t));
