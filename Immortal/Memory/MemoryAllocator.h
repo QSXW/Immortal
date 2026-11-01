@@ -21,10 +21,6 @@
 #include <type_traits>
 #include <unordered_map>
 
-#ifdef _DEBUG
-#define IMMORTRAL_ENABLE_MEMORY_PROFILE
-#endif
-
 #define FORWARD_NEW2MALLOC  void *operator new(size_t size) { return malloc(size); }
 #define FORWARD_DELETE2FREE void operator delete(void *ptr) { free(ptr); }
 

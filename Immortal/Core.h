@@ -3,6 +3,11 @@
 #ifndef __IMMORTAL_CORE_H__
 #define __IMMORTAL_CORE_H__
 
+
+#if defined(_DEBUG) && !defined(IMMORTRAL_ENABLE_MEMORY_PROFILE)
+#define IMMORTRAL_ENABLE_MEMORY_PROFILE
+#endif
+
 #include <cstdint>
 #include <memory>
 #include <iostream>
