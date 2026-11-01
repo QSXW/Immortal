@@ -14,6 +14,25 @@ constexpr size_t kMinCachedCommandBuffers = 4;
 constexpr size_t kMaxCachedCommandBuffers = 16;
 constexpr uint32_t kMaxPendingCompletionTasks = 16;
 
+#if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+void LogBeginRecordingOrigin(const char *description, const AsyncTask &task) noexcept
+{
+    try
+    {
+        LOG::ERR("Async compute {} (uncaught_exceptions={}):\n{}",
+            description, task.GetUncaughtExceptionCount(), std::to_string(task.GetStackTrace()));
+        if (LOG::logger)
+        {
+            LOG::logger->flush();
+        }
+    }
+    catch (...)
+    {
+
+    }
+}
+#endif
+
 }
 
 const char *GetTaskTypeStr(AsyncTaskType type)
@@ -63,6 +82,9 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
         GPUEvent *gpuEvent = nullptr;
         
         AsyncTaskType status = AsyncTaskType::ExecutionCompleted;
+#if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+        URef<AsyncTask> activeBeginTask;
+#endif
         std::queue<std::pair<GPUEvent *, CommandBuffer *>> commandBuffers;
         auto enqueueCommandBufferRelease = [&] (GPUEvent *event, CommandBuffer *buffer) {
             executionCompletedThread.Enqueue([event, buffer] {
@@ -177,11 +199,21 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
 					else
 					{
 						LOG::ERR("Async compute received a nested begin-recording request");
+#if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+                        if (activeBeginTask)
+                        {
+                            LogBeginRecordingOrigin("active batch began here", *activeBeginTask.Get());
+                        }
+                        LogBeginRecordingOrigin("rejected nested begin was requested here", *task.Get());
+#endif
 						break;
                     }
 
                     status = AsyncTaskType::BeginRecording;
                     commandBuffer->Begin();
+#if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+                    activeBeginTask = std::move(task);
+#endif
                     break;
                 }
 
@@ -229,6 +261,9 @@ AsyncComputeThread::AsyncComputeThread(Device *device) :
 						InvokeExecutionCompletedTasks(*onCompletedTasks);
 					}
 					recording = 0;
+#if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+                    activeBeginTask.Reset();
+#endif
 
                     if (commandBuffers.size() < kMaxCachedCommandBuffers)
 					{

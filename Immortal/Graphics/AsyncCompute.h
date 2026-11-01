@@ -7,9 +7,16 @@
 #include <functional>
 #include <mutex>
 
+#ifndef IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+#ifdef _MSC_VER
+#define IMMORTAL_ASYNC_COMPUTE_STACK_TRACE 1
+#else
 #define IMMORTAL_ASYNC_COMPUTE_STACK_TRACE 0
+#endif
+#endif
 
 #if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+#include <exception>
 #include <stacktrace>
 #endif
 
@@ -34,7 +41,10 @@ public:
 	AsyncTask(AsyncTaskType type) :
 	    type{type}
 #if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
-	    , stacktrace{std::stacktrace::current()}
+
+
+	    , stacktrace{type == AsyncTaskType::BeginRecording ? std::stacktrace::current(1, 32) : std::stacktrace{}}
+	    , uncaughtExceptionCount{type == AsyncTaskType::BeginRecording ? std::uncaught_exceptions() : 0}
 #endif
     {
 
@@ -55,10 +65,24 @@ public:
         return type;
     }
 
+#if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
+    const std::stacktrace &GetStackTrace() const noexcept
+    {
+        return stacktrace;
+    }
+
+    int GetUncaughtExceptionCount() const noexcept
+    {
+        return uncaughtExceptionCount;
+    }
+#endif
+
 protected:
 	AsyncTaskType type;
 #if IMMORTAL_ASYNC_COMPUTE_STACK_TRACE
 	std::stacktrace stacktrace;
+
+	int uncaughtExceptionCount;
 #endif
 };
 
