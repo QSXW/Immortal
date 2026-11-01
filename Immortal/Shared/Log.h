@@ -105,15 +105,20 @@ CLOG_LEVEL(ERR  )
 CLOG_LEVEL(WARN )
 CLOG_LEVEL(DEBUG)
 
+
+
+#undef CLOG_LEVEL
 #define CLOG_LEVEL(L, S, ...)                                                       \
-	if constexpr (std::is_base_of_v<IClass, std::remove_pointer_t<decltype(this)>>) \
-	{                                                                               \
-		Clog##L("[{}] " S, this, ##__VA_ARGS__);                                    \
-	}                                                                               \
-	else                                                                            \
-	{                                                                               \
-		Clog##L(" " S, this, ##__VA_ARGS__);                                        \
-	}
+	[&]<class T>(T *self) {                                                         \
+		if constexpr (std::is_base_of_v<IClass, T>)                                 \
+		{                                                                           \
+			Clog##L("[{}] " S, self, ##__VA_ARGS__);                                \
+		}                                                                           \
+		else                                                                        \
+		{                                                                           \
+			Clog##L(" " S, self, ##__VA_ARGS__);                                    \
+		}                                                                           \
+	}(this)
 
 #define CLOG_INFO(S, ...)    CLOG_LEVEL(INFO,    S, ##__VA_ARGS__)
 #define CLOG_ERROR(S, ...)   CLOG_LEVEL(ERR,     S, ##__VA_ARGS__)
