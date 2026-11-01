@@ -82,7 +82,7 @@ protected:
 public:
 	static Window *CreateInstance(Anonymous handle, WindowType type);
 
-	static Window *CreateInstance(const std::string &title, uint32_t width, uint32_t height, WindowType type = WindowType::None, bool borderlessWindow = false);
+	static Window *CreateInstance(const std::string &title, uint32_t width, uint32_t height, WindowType type = WindowType::None, bool borderlessWindow = false, bool initiallyHidden = false);
 };
 
 }

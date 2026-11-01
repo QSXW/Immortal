@@ -21,7 +21,7 @@ Window *Window::CreateInstance(Anonymous handle, WindowType type)
 	return new GLFWWindow{ handle };
 }
 
-Window *Window::CreateInstance(const std::string &title, uint32_t width, uint32_t height, WindowType type, bool borderlessWindow)
+Window *Window::CreateInstance(const std::string &title, uint32_t width, uint32_t height, WindowType type, bool borderlessWindow, bool initiallyHidden)
 {
 #ifdef _WIN32
 	if (type == WindowType::None)
@@ -29,7 +29,7 @@ Window *Window::CreateInstance(const std::string &title, uint32_t width, uint32_
         return new DirectWindow{ title, width, height, borderlessWindow };
     }
 #endif
-    return new GLFWWindow{ title, width, height };
+    return new GLFWWindow{ title, width, height, nullptr, initiallyHidden };
 
     LOG::WARN("There is no Window implemented for the rendering API specified yet.");
     return nullptr;

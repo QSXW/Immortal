@@ -17,6 +17,7 @@
 #include "Event/MouseEvent.h"
 #include "Shared/IObject.h"
 #include <functional>
+#include <filesystem>
 #include "Graphics/LightGraphics.h"
 
 namespace Immortal
@@ -40,7 +41,8 @@ public:
         uint32_t width,
         uint32_t height,
         bool borderlessWindow = false,
-        SwapchainHDRMode hdrMode = SwapchainHDRMode::Automatic);
+        SwapchainHDRMode hdrMode = SwapchainHDRMode::Automatic,
+        bool headless = false);
 
     virtual ~Application();
 
@@ -65,6 +67,18 @@ public:
 
     bool IsWindowFullscreen() const;
 
+    bool IsHeadless() const { return headless; }
+
+    uint32_t GetRenderWidth() const { return headless ? headlessWidth : window->GetWidth(); }
+
+    uint32_t GetRenderHeight() const { return headless ? headlessHeight : window->GetHeight(); }
+
+
+    void RequestFrameCapture(const std::filesystem::path &path);
+
+
+    bool IsFrameCapturePending() const { return !frameCapturePath.empty(); }
+
 public:
     virtual GuiLayer *GetGuiLayer() const
     {
@@ -73,12 +87,12 @@ public:
 
     static uint32_t GetWidth()
     {
-		return This->window->GetWidth();
+		return This->GetRenderWidth();
     }
 
     static uint32_t Height()
     {
-		return This->window->GetHeight();
+		return This->GetRenderHeight();
     }
 
     static const char *Name()
@@ -161,6 +175,8 @@ private:
 
 	void RebuildUiCompositeTargets(uint32_t swapWidth, uint32_t swapHeight);
 
+    void WriteFrameCapture(Buffer *buffer, uint32_t width, uint32_t height, size_t rowPitch, Format format);
+
 private:
 	URef<Window> window;
 
@@ -196,6 +212,12 @@ private:
     URef<GuiLayer> gui;
 
     std::string name;
+
+    bool headless = false;
+    uint32_t headlessWidth = 0;
+    uint32_t headlessHeight = 0;
+    Ref<RenderTarget> headlessRenderTarget;
+    std::filesystem::path frameCapturePath;
 
     Timer timer;
 

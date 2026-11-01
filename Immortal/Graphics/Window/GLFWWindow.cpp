@@ -41,7 +41,7 @@ GLFWWindow::GLFWWindow(Anonymous handle) :
 	type = Type::GLFW;
 }
 
-GLFWWindow::GLFWWindow(const std::string &title, uint32_t width, uint32_t height, Window *parent) :
+GLFWWindow::GLFWWindow(const std::string &title, uint32_t width, uint32_t height, Window *parent, bool initiallyHidden) :
     window{},
     eventCallback{},
     parent{ (GLFWWindow *)parent },
@@ -58,7 +58,7 @@ GLFWWindow::GLFWWindow(const std::string &title, uint32_t width, uint32_t height
 	{
 		SLASSERT(parent->GetType() != Type::GLFW && "Invalid parent window type!");
 	}
-    Construct(title, width, height);
+    Construct(title, width, height, initiallyHidden);
 }
 
 GLFWWindow::~GLFWWindow()
@@ -127,7 +127,7 @@ void GLFWWindow::SelectPlatformType()
     }
 }
 
-void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t height)
+void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t height, bool initiallyHidden)
 {
     if (!parent)
     {
@@ -173,6 +173,7 @@ void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t he
 		height = videoMode->height;
     }
 
+    glfwWindowHint(GLFW_VISIBLE, initiallyHidden ? GLFW_FALSE : GLFW_TRUE);
     window = glfwCreateWindow((int)width, (int)height, title.c_str(), nullptr, nullptr);
 
     glfwSetWindowUserPointer(window, this);

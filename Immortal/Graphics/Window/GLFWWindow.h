@@ -13,7 +13,7 @@ class IMMORTAL_API GLFWWindow : public Window
 public:
 	GLFWWindow(Anonymous handle);
 
-	GLFWWindow(const std::string &title, uint32_t width, uint32_t height, Window *parent = nullptr);
+	GLFWWindow(const std::string &title, uint32_t width, uint32_t height, Window *parent = nullptr, bool initiallyHidden = false);
 
     virtual ~GLFWWindow() override;
 
@@ -40,7 +40,7 @@ public:
     virtual void SetIcon(const std::string &filepath) override;
 
 protected:
-	void Construct(const std::string &title, uint32_t width, uint32_t height);
+	void Construct(const std::string &title, uint32_t width, uint32_t height, bool initiallyHidden);
 
     void Shutdown();
 

@@ -160,6 +160,12 @@ void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 	}
 	if (mappedData)
 	{
+		if (GetType() & Type::TransferDestination)
+		{
+
+
+			Check(vmaInvalidateAllocation(device->MemoryAllocator(), memory, offset, size));
+		}
 		*ppData = mappedData + offset;
 	}
 }

@@ -459,6 +459,17 @@ void GuiLayer::Begin()
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
     ImGui_ImplImmortal_NewFrame();
 	platformSpecficWindow.NewFrame();
+    if (Application::This && Application::This->IsHeadless())
+    {
+
+
+        io.DisplaySize = ImVec2(
+            static_cast<float>(Application::This->GetRenderWidth()),
+            static_cast<float>(Application::This->GetRenderHeight()));
+        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
     if (Application::This && Application::This->UsesInternalHiResUi())
     {
         // Preserve the platform density and add the internal UI render-target density.

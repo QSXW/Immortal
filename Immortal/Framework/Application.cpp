@@ -2,12 +2,17 @@
 
 #include "Log.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <fstream>
+#include <thread>
+#include <ImmortalConfig.h>
 #include "Async.h"
 #include "Render/Graphics.h"
 #include "Script/ScriptEngine.h"
 #include "Graphics/AsyncCompute.h"
 #include "Memory/MemoryAllocator.h"
+#include "Vision/Image.h"
 
 namespace Immortal
 {
@@ -37,10 +42,22 @@ Application::Application(
     uint32_t width,
     uint32_t height,
     bool borderlessWindow,
-    SwapchainHDRMode hdrMode) :
+    SwapchainHDRMode hdrMode,
+    bool headless) :
     eventSink{ this },
-    name{ title }
+    name{ title },
+    headless{ headless },
+    headlessWidth{ width },
+    headlessHeight{ height }
 {
+	if (headless && (width == 0 || height == 0))
+	{
+		throw RuntimeException("Headless rendering requires a nonzero output size");
+	}
+	if (headless && graphicsBackendAPI != BackendAPI::D3D12 && graphicsBackendAPI != BackendAPI::Vulkan)
+	{
+		throw RuntimeException("Headless frame capture requires the D3D12 or Vulkan backend");
+	}
 	!!This ? throw Exception(SError::InvalidSingleton) : This = this;
 
     eventSink.Listen(&Application::OnWindowClosed, Event::Type::WindowClose);
@@ -49,7 +66,11 @@ Application::Application(
 
     Async::Init(1);
 
-	window = Window::CreateInstance(title, width, height, graphicsBackendAPI == BackendAPI::OpenGL ? WindowType::GLFW : WindowType::None, borderlessWindow);
+
+
+	window = Window::CreateInstance(title, headless ? 64u : width, headless ? 64u : height,
+		graphicsBackendAPI == BackendAPI::OpenGL ? WindowType::GLFW : WindowType::None,
+		headless ? false : borderlessWindow, headless);
     window->SetEventCallback(std::bind(&Application::OnEvent, this, std::placeholders::_1));
 
     instance = Instance::CreateInstance(graphicsBackendAPI, window->GetType(), name.c_str());
@@ -64,7 +85,13 @@ Application::Application(
 	Graphics::Execute<AsyncTask>(AsyncTaskType::BeginRecording);
     Graphics::ConstructGlobalVariables();
 
-    swapchain = device->CreateSwapchain(queue, window, Format::BGRA8, bufferCount, SwapchainMode::VerticalSync, hdrMode);
+    swapchain = device->CreateSwapchain(queue, window, Format::BGRA8, bufferCount, SwapchainMode::VerticalSync,
+        headless ? SwapchainHDRMode::Disabled : hdrMode);
+	if (headless)
+	{
+		const Format format = Format::BGRA8;
+		headlessRenderTarget = device->CreateRenderTarget(width, height, &format, 1);
+	}
 
 	RefreshUiCompositeTargets();
 
@@ -78,28 +105,51 @@ Application::Application(
 
     gui = new GuiLayer{ device, queue, window, swapchain };
 	gui->OnAttach();
+	if (headless)
+	{
+
+
+		auto &io = ImGui::GetIO();
+		io.ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
+		io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+		io.IniFilename = nullptr;
+		io.LogFilename = nullptr;
+	}
 }
 
 Application::~Application()
 {
+	const auto logShutdownStage = [this](const char *stage) {
+		if (headless)
+		{
+			LOG::INFO("[Headless shutdown] {}", stage);
+		}
+	};
 	timer.Stop();
 	if (queue)
 	{
+		logShutdownStage("Waiting for async compute");
 		Graphics::WaitIdle();
+		logShutdownStage("Waiting for graphics queue");
 		queue->WaitIdle();
 	}
+	logShutdownStage("Releasing memory profiler");
 	MemoryAllocator::Instance.Release();
 
+	logShutdownStage("Detaching application layers");
     for (auto &layer : layerStack)
     {
 		layer->OnDetach();
     }
 
+	logShutdownStage("Destroying application layers");
 	layerStack.clear();
 
+	logShutdownStage("Detaching ImGui");
     gui->OnDetach();
 	gui.Reset();
 
+	logShutdownStage("Releasing UI presentation and graphics resources");
 
 
 	uiPresentScale.Reset();
@@ -107,16 +157,21 @@ Application::~Application()
 	uiInternalColorRT.Reset();
 	highResolutionRenderTarget.Reset();
 	MSAARenderTarget.Reset();
+	headlessRenderTarget.Reset();
     Graphics::Release();
 
+	logShutdownStage("Releasing command buffers and swapchain");
     commandBuffers.clear();
 	swapchain.Reset();
 	gpuEvent.Reset();
     queue.Reset();
+	logShutdownStage("Releasing window and graphics device");
 	window.Reset();
 	device.Reset();
 	instance.Reset();
+	logShutdownStage("Releasing async workers");
 	Async::Release();
+	logShutdownStage("Complete");
 }
 
 Layer *Application::PushLayer(Layer *layer)
@@ -140,8 +195,92 @@ CommandBuffer *Application::GetCurrentCommandBuffer() const
 	return commandBuffers[syncPoint];
 }
 
+void Application::RequestFrameCapture(const std::filesystem::path &path)
+{
+	if (path.empty())
+	{
+		throw RuntimeException("Frame capture requires an output path");
+	}
+	if (IsFrameCapturePending())
+	{
+		throw RuntimeException("A frame capture is already pending");
+	}
+	if (device->GetBackendAPI() != BackendAPI::D3D12 && device->GetBackendAPI() != BackendAPI::Vulkan)
+	{
+		throw RuntimeException("Frame capture requires the D3D12 or Vulkan backend");
+	}
+#if !HAVE_PNG && !HAVE_FFMPEG
+	throw RuntimeException("Frame capture requires PNG encoding support in this build");
+#else
+	frameCapturePath = path;
+#endif
+}
+
+void Application::WriteFrameCapture(Buffer *buffer, uint32_t width, uint32_t height, size_t rowPitch, Format format)
+{
+#if HAVE_PNG || HAVE_FFMPEG
+	Vision::Picture picture{ width, height, Format::RGBA8, true };
+	uint8_t *mapped = nullptr;
+	buffer->Map(reinterpret_cast<void **>(&mapped), rowPitch * height, 0);
+	if (!mapped)
+	{
+		throw RuntimeException("Unable to map the frame capture readback buffer");
+	}
+	for (uint32_t y = 0; y < height; ++y)
+	{
+		const uint8_t *source = mapped + size_t(y) * rowPitch;
+		uint8_t *destination = picture.GetData() + size_t(y) * picture.GetStride();
+		for (uint32_t x = 0; x < width; ++x)
+		{
+			destination[x * 4u + 0u] = source[x * 4u + (format == Format::BGRA8 ? 2u : 0u)];
+			destination[x * 4u + 1u] = source[x * 4u + 1u];
+			destination[x * 4u + 2u] = source[x * 4u + (format == Format::BGRA8 ? 0u : 2u)];
+
+
+			destination[x * 4u + 3u] = 255u;
+		}
+	}
+	buffer->Unmap();
+
+	URef<Codec> encoder{ Vision::SelectSuitableCodec("capture.png", false) };
+	Vision::CodedFrame encoded;
+	if (!encoder || encoder->Encode(picture, encoded) != CodecError::Success || !encoded)
+	{
+		throw RuntimeException("Unable to encode the frame capture PNG");
+	}
+	if (frameCapturePath.has_parent_path())
+	{
+		std::filesystem::create_directories(frameCapturePath.parent_path());
+	}
+	std::ofstream output{ frameCapturePath, std::ios::binary | std::ios::trunc };
+	output.write(reinterpret_cast<const char *>(encoded.GetData()), static_cast<std::streamsize>(encoded.GetSize()));
+	output.flush();
+	if (!output)
+	{
+		throw RuntimeException("Unable to write the frame capture PNG");
+	}
+	output.close();
+	if (!output)
+	{
+		throw RuntimeException("Unable to close the frame capture PNG");
+	}
+	frameCapturePath.clear();
+#else
+	(void)buffer;
+	(void)width;
+	(void)height;
+	(void)rowPitch;
+	(void)format;
+	throw RuntimeException("Frame capture requires PNG encoding support in this build");
+#endif
+}
+
 void Application::SetWindowFullscreen(bool value)
 {
+	if (headless)
+	{
+		return;
+	}
 	if (window)
 	{
         if (!pendingWindowFullscreen && window->IsFullscreen() == value)
@@ -188,6 +327,10 @@ void Application::SetUiLayoutScale(float scale)
 
 void Application::SetHDRMode(SwapchainHDRMode value)
 {
+	if (headless)
+	{
+		return;
+	}
 	if (!swapchain || (!hdrModePending && swapchain->GetHDRMode() == value))
 	{
 		return;
@@ -237,7 +380,7 @@ void Application::RefreshUiCompositeTargets()
 		return;
 	}
 
-	RenderTarget *rt = swapchain->GetCurrentRenderTarget();
+	RenderTarget *rt = headlessRenderTarget ? headlessRenderTarget.Get() : swapchain->GetCurrentRenderTarget();
 	Texture *tc = rt->GetColorAttachment(0);
 	const uint32_t sw = tc->GetWidth();
 	const uint32_t sh = tc->GetHeight();
@@ -369,7 +512,10 @@ void Application::OnRender()
 			std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
 			return;
 		}
-		swapchain->PrepareNextFrame();
+		if (!headless)
+		{
+			swapchain->PrepareNextFrame();
+		}
 		Graphics::SetRenderIndex(gpuEvent, syncValue);
 
 		CommandBuffer *commandBuffer = GetCurrentCommandBuffer();
@@ -384,7 +530,7 @@ void Application::OnRender()
 			// Failed fence polls do not produce an ImGui frame.  Advancing this
 			// clock for them makes UI animations use only the final retry interval
 			// instead of the elapsed time between rendered frames.
-			Time::DeltaTime = timer.tick<Timer::Seconds>();
+			Time::DeltaTime = headless ? 1.0f / 60.0f : timer.tick<Timer::Seconds>();
 			// A chart must be submitted again by visible settings content each frame.
 			hdrCalibrationPreview = {};
 			gui->Begin();
@@ -415,7 +561,7 @@ void Application::OnRender()
 		CommandBuffer *commandBuffer = GetCurrentCommandBuffer();
 
         ClearValue clearValues = {};
-        RenderTarget *renderTarget = swapchain->GetCurrentRenderTarget();
+        RenderTarget *renderTarget = headlessRenderTarget ? headlessRenderTarget.Get() : swapchain->GetCurrentRenderTarget();
 		Texture *swapColor = renderTarget->GetColorAttachment(0);
 
 		RenderTarget *imguiRenderTarget = highResolutionRenderTarget ? highResolutionRenderTarget.Get()
@@ -446,10 +592,33 @@ void Application::OnRender()
 			commandBuffer->ResolveImage(renderTarget->GetColorAttachment(0), MSAARenderTarget->GetColorAttachment(0));
 			commandBuffer->EndEvent();
 		}
+		Ref<Buffer> captureBuffer;
+		size_t captureRowPitch = 0;
+		if (IsFrameCapturePending())
+		{
+			if (swapColor->GetFormat() != Format::BGRA8 && swapColor->GetFormat() != Format::RGBA8)
+			{
+				throw RuntimeException("Frame capture requires an 8-bit SDR render target");
+			}
+
+
+			captureRowPitch = (size_t(swapColor->GetWidth()) * 4u + 255u) & ~size_t(255u);
+			captureBuffer = device->CreateBuffer(BufferType::TransferDestination,
+				captureRowPitch * swapColor->GetHeight(), MemoryType::Host);
+			commandBuffer->CopyImageToBuffer(captureBuffer, swapColor, 0, captureRowPitch);
+		}
 	    commandBuffer->End();
 
-		queue->Submit(commandBuffer, gpuEvent, swapchain);
-		queue->Present(swapchain, nullptr, 0);
+		queue->Submit(commandBuffer, gpuEvent, headless ? nullptr : swapchain.Get());
+		if (!headless)
+		{
+			queue->Present(swapchain, nullptr, 0);
+		}
+		if (captureBuffer)
+		{
+			queue->WaitIdle();
+			WriteFrameCapture(captureBuffer, swapColor->GetWidth(), swapColor->GetHeight(), captureRowPitch, swapColor->GetFormat());
+		}
 
 	    syncValues[syncPoint] = syncValue;
 	    SLROTATE(syncPoint, bufferCount);
@@ -473,20 +642,40 @@ void Application::Run()
 
 	windowShown = false;
 	OnRender();
-	window->Show();
-	windowShown = true;
+	if (!headless)
+	{
+		window->Show();
+		windowShown = true;
+	}
 	window->ProcessEvents();
+	using FrameClock = std::chrono::steady_clock;
+	const auto headlessFramePeriod = std::chrono::duration_cast<FrameClock::duration>(
+		std::chrono::duration<double>{ 1.0 / 60.0 });
+	auto nextHeadlessFrame = FrameClock::now() + headlessFramePeriod;
 
     while (runtime.running)
     {
+		if (headless)
+		{
+
+
+			std::this_thread::sleep_until(nextHeadlessFrame);
+		}
+		const auto previousRenderSlot = syncPoint;
         OnRender();
 		window->ProcessEvents();
+		if (headless && syncPoint != previousRenderSlot)
+		{
+
+
+			nextHeadlessFrame = std::max(nextHeadlessFrame + headlessFramePeriod, FrameClock::now());
+		}
     }
 }
 
 void Application::Close()
 {
-    if (closeRequestHandler && !closeRequestHandler()) return;
+    if (!headless && closeRequestHandler && !closeRequestHandler()) return;
     runtime.running = false;
 }
 
@@ -516,6 +705,10 @@ bool Application::OnWindowClosed(WindowCloseEvent &e)
 
 bool Application::OnWindowResize(WindowResizeEvent &e)
 {
+	if (headless)
+	{
+		return false;
+	}
     if (!swapchain)
     {
 		return false;

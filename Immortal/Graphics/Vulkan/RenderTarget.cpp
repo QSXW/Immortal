@@ -84,7 +84,7 @@ void RenderTarget::Construct(uint32_t width, uint32_t height, const Format *pCol
 
      for (uint32_t i = 0; i < colorAttachmentCount; i++)
      {
-         Texture texture = { device, pColorAttachmentFormats[i], width, height, (uint16_t)Texture::CalculateMipmapLevels(width, height), 1, TextureType::ColorAttachment };
+         Texture texture = { device, pColorAttachmentFormats[i], width, height, (uint16_t)Texture::CalculateMipmapLevels(width, height), 1, TextureType::ColorAttachment | TextureType::TransferSource };
 		 attachments.colors.emplace_back(std::move(texture));
      }
 
