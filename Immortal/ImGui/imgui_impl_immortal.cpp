@@ -284,13 +284,19 @@ const GLchar *GLSL450CoreVertexShaderSource = R"(
 )";
 
     const std::string *shaderSource = &kShaderSource;
+    const std::string *d3d11ShaderSource = &kHLSL5_0ShaderSource;
+    const GLchar *glslVertexShaderSource = GLSL450CoreVertexShaderSource;
+    const GLchar *glslFragmentShaderSource = GLSL450CoreFragmentShaderSource;
 #ifndef IMGUI_DISABLE_SDF
         static std::string kSDFShaderSource = R"(
 struct PushConstant
 {
     float4x4 uProjectionMatrix;
 };
-[[vk::push_constant]] PushConstant push_constant;
+#ifndef __D3D11__
+[[vk::push_constant]]
+#endif
+PushConstant push_constant;
 
 struct VS_INPUT
 {
@@ -343,6 +349,19 @@ float stretch(float low, float high, float x)
     return clamp((x-low)/(high-low), 0.0, 1.0);
 }
 
+float msdfSmoothingWidth(float2 uv, float pixelRange)
+{
+    uint textureWidth, textureHeight;
+    texture0.GetDimensions(textureWidth, textureHeight);
+    float2 uvDx = ddx(uv);
+    float2 uvDy = ddy(uv);
+    float2 uvGradient = float2(length(float2(uvDx.x, uvDy.x)), length(float2(uvDx.y, uvDy.y)));
+    float2 screenTexSize = 1.0 / max(uvGradient, float2(0.00000001, 0.00000001));
+    float2 unitRange = pixelRange / float2(textureWidth, textureHeight);
+    float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+    return 0.5 / screenPxRange;
+}
+
 [earlydepthstencil] float4 PSMain(PS_INPUT input) : SV_Target
 {
     if (input.a == 0.0)
@@ -355,8 +374,14 @@ float stretch(float low, float high, float x)
     }
     else
     {
-        float3 msd = texture0.Sample(sampler0, input.uv).rgb;      
-        distance = median(msd.r, msd.g, msd.b); //texture0.Sample(sampler0, input.uv).a;
+        float3 msd = texture0.Sample(sampler0, input.uv).rgb;
+        distance = median(msd.r, msd.g, msd.b);
+        // Negative w carries the glyph's atlas distance range, not an AA width.
+        if (input.w < 0.0)
+        {
+            input.w = msdfSmoothingWidth(input.uv, -input.w);
+            input.b = clamp(input.b, input.w, input.a);
+        }
     }
     if (distance >= input.a + input.w) return input.innerColor;
     if (distance <= input.b - input.w) discard;
@@ -369,14 +394,134 @@ float stretch(float low, float high, float x)
     float ia = m * input.innerColor.a;
     float oa = (1 - m) * outer.a;
     float a = ia + oa;
-    return float4((input.innerColor.rgb * ia + outer.rgb * oa) / a, a);
+    return float4((input.innerColor.rgb * ia + outer.rgb * oa) / max(a, 0.000001), a);
 }
+)";
+
+    static const GLchar *GLSL450SdfVertexShaderSource = R"(
+        #version 450
+        layout (location = 0) in vec2 Position;
+        layout (location = 1) in vec2 UV;
+        layout (location = 2) in vec4 InnerColor;
+        layout (location = 3) in vec4 StartOuterColor;
+        layout (location = 4) in vec4 EndOuterColor;
+        layout (location = 5) in float a;
+        layout (location = 6) in float b;
+        layout (location = 7) in float w;
+
+        layout (push_constant) uniform UBO
+        {
+            mat4 ProjMtx;
+        } ubo;
+
+        layout (location = 0) out vec2 Frag_UV;
+        layout (location = 1) out vec4 Frag_InnerColor;
+        layout (location = 2) out vec4 Frag_StartOuterColor;
+        layout (location = 3) out vec4 Frag_EndOuterColor;
+        layout (location = 4) flat out float Frag_a;
+        layout (location = 5) flat out float Frag_b;
+        layout (location = 6) flat out float Frag_w;
+        void main()
+        {
+            Frag_UV = UV;
+            Frag_InnerColor = InnerColor;
+            Frag_StartOuterColor = StartOuterColor;
+            Frag_EndOuterColor = EndOuterColor;
+            Frag_a = a;
+            Frag_b = b;
+            Frag_w = w;
+            gl_Position = ubo.ProjMtx * vec4(Position.xy, 0, 1);
+        }
+)";
+
+    static const GLchar *GLSL450SdfFragmentShaderSource = R"(
+        #version 450
+        layout (location = 0) in vec2 Frag_UV;
+        layout (location = 1) in vec4 Frag_InnerColor;
+        layout (location = 2) in vec4 Frag_StartOuterColor;
+        layout (location = 3) in vec4 Frag_EndOuterColor;
+        layout (location = 4) flat in float Frag_a;
+        layout (location = 5) flat in float Frag_b;
+        layout (location = 6) flat in float Frag_w;
+        layout (binding = 0) uniform sampler2D Texture;
+        layout (location = 0) out vec4 Out_Color;
+
+        float median(float r, float g, float b)
+        {
+            return max(min(r, g), min(max(r, g), b));
+        }
+
+        float stretch(float low, float high, float x)
+        {
+            return clamp((x-low)/(high-low), 0.0, 1.0);
+        }
+
+        float msdfSmoothingWidth(vec2 uv, float pixelRange)
+        {
+            vec2 uvDx = dFdx(uv);
+            vec2 uvDy = dFdy(uv);
+            vec2 uvGradient = vec2(length(vec2(uvDx.x, uvDy.x)), length(vec2(uvDx.y, uvDy.y)));
+            vec2 screenTexSize = 1.0 / max(uvGradient, vec2(0.00000001));
+            vec2 unitRange = pixelRange / vec2(textureSize(Texture, 0));
+            float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+            return 0.5 / screenPxRange;
+        }
+
+        void main()
+        {
+            if (Frag_a == 0.0)
+            {
+                Out_Color = Frag_InnerColor * texture(Texture, Frag_UV);
+                return;
+            }
+            float a = Frag_a;
+            float b = Frag_b;
+            float w = Frag_w;
+            float distance;
+            if (a >= 2.0)
+            {
+                a -= 2.0;
+                distance = 1.0 - clamp(length(Frag_UV), 0.0, 1.0);
+            }
+            else
+            {
+                vec3 msd = texture(Texture, Frag_UV).rgb;
+                distance = median(msd.r, msd.g, msd.b);
+                if (w < 0.0)
+                {
+                    w = msdfSmoothingWidth(Frag_UV, -w);
+                    b = clamp(b, w, a);
+                }
+            }
+            if (distance >= a + w)
+            {
+                Out_Color = Frag_InnerColor;
+                return;
+            }
+            if (distance <= b - w) discard;
+            float m = stretch(a - w, min(1.0, a + w), distance);
+            if (a <= b)
+            {
+                Out_Color = vec4(Frag_InnerColor.rgb, Frag_InnerColor.a * m);
+                return;
+            }
+            float outerMix = stretch(b, a, distance);
+            vec4 outer = mix(Frag_EndOuterColor, Frag_StartOuterColor, outerMix);
+            outer.a *= stretch(b - w, b + w, distance);
+            float ia = m * Frag_InnerColor.a;
+            float oa = (1.0 - m) * outer.a;
+            float alpha = ia + oa;
+            Out_Color = vec4((Frag_InnerColor.rgb * ia + outer.rgb * oa) / max(alpha, 0.000001), alpha);
+        }
 )";
 
 	bool sdf = (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_SignedDistanceFonts) | (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_SignedDistanceShapes);
     if (sdf)
     {
 		shaderSource = &kSDFShaderSource;
+        d3d11ShaderSource = &kSDFShaderSource;
+        glslVertexShaderSource = GLSL450SdfVertexShaderSource;
+        glslFragmentShaderSource = GLSL450SdfFragmentShaderSource;
     }
 #endif
 
@@ -390,13 +535,13 @@ float stretch(float low, float high, float x)
 
         if (bd->device->GetBackendAPI() == BackendAPI::OpenGL)
         {
-            vsShader = bd->device->CreateShader(vsShaderName, Shader::Stage::Vertex, GLSL450CoreVertexShaderSource,   "VSMain");
-            psShader = bd->device->CreateShader(psShaderName, Shader::Stage::Pixel,  GLSL450CoreFragmentShaderSource, "PSMain");
+            vsShader = bd->device->CreateShader(vsShaderName, Shader::Stage::Vertex, glslVertexShaderSource, "VSMain");
+            psShader = bd->device->CreateShader(psShaderName, Shader::Stage::Pixel,  glslFragmentShaderSource, "PSMain");
         }
         else if (bd->device->GetBackendAPI() == BackendAPI::D3D11)
         {
-            vsShader = bd->device->CreateShader(vsShaderName, Shader::Stage::Vertex, kHLSL5_0ShaderSource, "VSMain");
-            psShader = bd->device->CreateShader(psShaderName, Shader::Stage::Pixel,  kHLSL5_0ShaderSource, "PSMain");
+            vsShader = bd->device->CreateShader(vsShaderName, Shader::Stage::Vertex, *d3d11ShaderSource, "VSMain");
+            psShader = bd->device->CreateShader(psShaderName, Shader::Stage::Pixel,  *d3d11ShaderSource, "PSMain");
         }
         else
         {
