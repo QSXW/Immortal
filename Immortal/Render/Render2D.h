@@ -25,6 +25,8 @@ public:
         float    TexIndex;
         float    TilingFactor;
         uint32_t Object;
+        float PreviousTexIndex;
+        float TextureBlend;
     };
 
     struct LineVertex
@@ -67,7 +69,9 @@ public:
 
     void DrawRect(const Matrix4 &transform, const Vector4 &color, int object = -1);
 
-    void DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, float tilingFactor = 1.0f, const Vector4 &tintColor = Vector4(1.0f), int object = -1);
+    void DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, float tilingFactor = 1.0f,
+        const Vector4 &tintColor = Vector4(1.0f), int object = -1,
+        const Ref<Texture> &previousTexture = {}, float textureBlend = 1.0f);
 
     void DrawRect(const Vector2 &position, const Vector2 &size, const Vector4 &color)
     {

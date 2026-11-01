@@ -4,6 +4,7 @@
 #include "OrthographicCamera.h"
 #include "FileSystem/FileSystem.h"
 #include <array>
+#include <algorithm>
 
 namespace Immortal
 {
@@ -27,7 +28,9 @@ Render2D::Render2D() :
             { Format::VECTOR2,  "TEXCOORD"      },
             { Format::FLOAT,    "INDEX"         },
             { Format::FLOAT,    "TILING_FACTOR" },
-            { Format::R32_UINT, "OBJECT_ID"     }
+            { Format::R32_UINT, "OBJECT_ID"     },
+            { Format::FLOAT,    "PREVIOUS_INDEX" },
+            { Format::FLOAT,    "TEXTURE_BLEND"  }
         },
         {
             Format::RGBA8,
@@ -146,7 +149,8 @@ void Render2D::DrawRect(const Matrix4 &transform, const Vector4 &color, int obje
 	DrawRect(transform, Graphics::Preset()->Textures.White, 1.0f, color, object);
 }
 
-void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, float tilingFactor, const Vector4 &tintColor, int object)
+void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, float tilingFactor,
+    const Vector4 &tintColor, int object, const Ref<Texture> &previousTexture, float textureBlend)
 {
     if (!commandBuffer || !texture)
     {
@@ -154,6 +158,9 @@ void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, f
     }
 
 	Graphics::SetSyncEvent((Ref<Texture> &)texture);
+    const bool blendTextures = previousTexture && previousTexture != texture && textureBlend < 1.0f;
+    if (blendTextures)
+        Graphics::SetSyncEvent((Ref<Texture> &)previousTexture);
     constexpr size_t RectVertexCount = 4;
     static Vector2 textureCoords[] = {
         { 0.0f, 0.0f },
@@ -169,7 +176,7 @@ void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, f
 	    { -0.5f,  0.5f, 0.0f, 1.0f },
     };
 
-    if (rectIndexCount >= MaxIndices || textureIndex >= MaxTextureSlots)
+    if (rectIndexCount >= MaxIndices || textureIndex + (blendTextures ? 2 : 1) > MaxTextureSlots)
     {
         NextBatch();
     }
@@ -189,6 +196,16 @@ void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, f
 		textures[index] = texture;
     }
 
+    int previousIndex = index;
+    if (blendTextures)
+    {
+        previousIndex = 0;
+        while (previousIndex < textureIndex && textures[previousIndex] != previousTexture)
+            ++previousIndex;
+        if (previousIndex == textureIndex)
+            textures[textureIndex++] = previousTexture;
+    }
+
     for (size_t i = 0; i < RectVertexCount; ++i)
     {
         auto &vertex = vertices.emplace_back();
@@ -198,6 +215,8 @@ void Render2D::DrawRect(const Matrix4 &transform, const Ref<Texture> &texture, f
         vertex.TexIndex     = index;
         vertex.TilingFactor = tilingFactor;
         vertex.Object       = object;
+        vertex.PreviousTexIndex = previousIndex;
+        vertex.TextureBlend = blendTextures ? std::clamp(textureBlend, 0.0f, 1.0f) : 1.0f;
     }
 
     rectIndexCount += 6;
