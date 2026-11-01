@@ -59,6 +59,11 @@ public:
     static std::optional<String> OpenFile(
         const std::vector<COMDLG_FILTERSPEC>& filterSpecs,
         const std::filesystem::path &initialDirectory);
+
+    static std::optional<String> OpenFileOrFolder(
+        const std::vector<COMDLG_FILTERSPEC>& filterSpecs,
+        const String &title,
+        const String &folderButtonLabel);
 #endif
 
     static std::optional<std::vector<String>> OpenMultipleFiles(const std::vector<COMDLG_FILTERSPEC>& filterSpecs = {});

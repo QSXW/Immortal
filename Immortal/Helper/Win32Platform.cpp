@@ -5,11 +5,229 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <ShlObj_core.h>
+#include <memory>
+#include <new>
 #include <system_error>
 #include <wrl/client.h>
 
 namespace Immortal
 {
+
+namespace
+{
+
+constexpr DWORD kOpenFolderControl = 1;
+
+bool IsFilesystemFolder(IShellItem *item)
+{
+    if (!item)
+    {
+        return false;
+    }
+
+    constexpr SFGAOF requiredAttributes = SFGAO_FOLDER | SFGAO_FILESYSTEM;
+    SFGAOF attributes = 0;
+    return SUCCEEDED(item->GetAttributes(requiredAttributes, &attributes)) &&
+        (attributes & requiredAttributes) == requiredAttributes;
+}
+
+class FileOrFolderDialogEvents final : public IFileDialogEvents, public IFileDialogControlEvents
+{
+public:
+    explicit FileOrFolderDialogEvents(IFileOpenDialog *dialog) : dialog{ dialog }
+    {
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID interfaceId, void **object) override
+    {
+        if (!object)
+        {
+            return E_POINTER;
+        }
+        *object = nullptr;
+        if (interfaceId == IID_IUnknown || interfaceId == IID_IFileDialogEvents)
+        {
+            *object = static_cast<IFileDialogEvents *>(this);
+        }
+        else if (interfaceId == IID_IFileDialogControlEvents)
+        {
+            *object = static_cast<IFileDialogControlEvents *>(this);
+        }
+        else
+        {
+            return E_NOINTERFACE;
+        }
+        AddRef();
+        return S_OK;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override
+    {
+        return static_cast<ULONG>(InterlockedIncrement(&references));
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG remaining = static_cast<ULONG>(InterlockedDecrement(&references));
+        if (!remaining)
+        {
+            delete this;
+        }
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnFileOk(IFileDialog *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnFolderChanging(IFileDialog *, IShellItem *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnFolderChange(IFileDialog *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnSelectionChange(IFileDialog *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog *) override { return S_OK; }
+
+    HRESULT STDMETHODCALLTYPE OnShareViolation(
+        IFileDialog *, IShellItem *, FDE_SHAREVIOLATION_RESPONSE *response) override
+    {
+        if (response)
+        {
+            *response = FDESVR_DEFAULT;
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnOverwrite(
+        IFileDialog *, IShellItem *, FDE_OVERWRITE_RESPONSE *response) override
+    {
+        if (response)
+        {
+            *response = FDEOR_DEFAULT;
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnButtonClicked(IFileDialogCustomize *, DWORD controlId) override
+    {
+        if (controlId != kOpenFolderControl)
+        {
+            return S_OK;
+        }
+
+        Microsoft::WRL::ComPtr<IShellItem> folder;
+        dialog->GetCurrentSelection(&folder);
+        if (!IsFilesystemFolder(folder.Get()))
+        {
+            folder.Reset();
+            const HRESULT folderStatus = dialog->GetFolder(&folder);
+            if (FAILED(folderStatus) || !IsFilesystemFolder(folder.Get()))
+            {
+                return S_OK;
+            }
+        }
+
+
+        selectedFolder = folder;
+        const HRESULT closeStatus = dialog->Close(S_OK);
+        if (FAILED(closeStatus))
+        {
+            selectedFolder.Reset();
+        }
+        return closeStatus;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnItemSelected(IFileDialogCustomize *, DWORD, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnCheckButtonToggled(IFileDialogCustomize *, DWORD, BOOL) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnControlActivating(IFileDialogCustomize *, DWORD) override { return S_OK; }
+
+    IShellItem *SelectedFolder() const
+    {
+        return selectedFolder.Get();
+    }
+
+private:
+    ~FileOrFolderDialogEvents() = default;
+
+    LONG references = 1;
+
+    IFileOpenDialog *dialog;
+    Microsoft::WRL::ComPtr<IShellItem> selectedFolder;
+};
+
+}
+
+std::optional<String> FileDialogs::OpenFileOrFolder(
+    const std::vector<COMDLG_FILTERSPEC>& filterSpecs,
+    const String &title,
+    const String &folderButtonLabel)
+{
+    using Microsoft::WRL::ComPtr;
+
+    ComPtr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(
+            CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+    {
+        return std::nullopt;
+    }
+
+    DWORD options = 0;
+    if (FAILED(dialog->GetOptions(&options)) || FAILED(dialog->SetOptions(
+            (options & ~(FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT)) |
+            FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST)))
+    {
+        return std::nullopt;
+    }
+    if (!filterSpecs.empty() &&
+        (FAILED(dialog->SetFileTypes(static_cast<UINT>(filterSpecs.size()), filterSpecs.data())) ||
+         FAILED(dialog->SetFileTypeIndex(1))))
+    {
+        return std::nullopt;
+    }
+
+    const std::wstring dialogTitle = title.GetWString();
+    if (!dialogTitle.empty() && FAILED(dialog->SetTitle(dialogTitle.c_str())))
+    {
+        return std::nullopt;
+    }
+
+    const std::wstring folderLabel = folderButtonLabel.GetWString();
+    ComPtr<IFileDialogCustomize> customization;
+    if (FAILED(dialog.As(&customization)) ||
+        FAILED(customization->AddPushButton(kOpenFolderControl, folderLabel.c_str())) ||
+        FAILED(customization->MakeProminent(kOpenFolderControl)))
+    {
+        return std::nullopt;
+    }
+
+    ComPtr<FileOrFolderDialogEvents> events;
+    events.Attach(new (std::nothrow) FileOrFolderDialogEvents(dialog.Get()));
+    if (!events)
+    {
+        return std::nullopt;
+    }
+
+    DWORD eventCookie = 0;
+    if (FAILED(dialog->Advise(events.Get(), &eventCookie)))
+    {
+        return std::nullopt;
+    }
+    const HRESULT showStatus = dialog->Show(GetActiveWindow());
+    dialog->Unadvise(eventCookie);
+    if (FAILED(showStatus))
+    {
+        return std::nullopt;
+    }
+
+    ComPtr<IShellItem> result = events.Get()->SelectedFolder();
+    if (!result && FAILED(dialog->GetResult(&result)))
+    {
+        return std::nullopt;
+    }
+
+    wchar_t *rawPath = nullptr;
+    const HRESULT pathStatus = result->GetDisplayName(SIGDN_FILESYSPATH, &rawPath);
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path{ rawPath, &CoTaskMemFree };
+    if (FAILED(pathStatus) || !path)
+    {
+        return std::nullopt;
+    }
+    return String{ path.get() };
+}
 
 std::optional<String> FileDialogs::OpenFile(const std::vector<COMDLG_FILTERSPEC>& filterSpecs)
 {

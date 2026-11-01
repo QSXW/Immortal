@@ -116,7 +116,7 @@ static inline const char *GetShaderName(Lut3DFilter::Type type)
 
 static bool LoadCube(Device *device, const String &path, Ref<Buffer> &stagingLut, int &lutSize)
 {
-	std::fstream file(path, std::ios::in);
+	std::fstream file(std::filesystem::path{ path.GetWString() }, std::ios::in);
 	if (!file.is_open())
     {
         return false;

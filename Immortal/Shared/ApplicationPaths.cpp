@@ -118,6 +118,11 @@ std::filesystem::path GetUserHomeDirectory()
 std::filesystem::path GetUserCacheDirectory()
 {
 #ifdef _WIN32
+    if (const wchar_t *overridePath = _wgetenv(L"IMMORTAL_CACHE_HOME"); overridePath && *overridePath)
+    {
+        const std::filesystem::path root{overridePath};
+        if (root.is_absolute()) return root;
+    }
     PWSTR value = nullptr;
     const HRESULT status = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &value);
     const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned{ value, &CoTaskMemFree };

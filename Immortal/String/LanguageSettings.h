@@ -5,6 +5,7 @@
 #include "Helper/json.h"
 #include "IString.h"
 #include <map>
+#include <mutex>
 
 namespace Immortal
 {
@@ -26,6 +27,7 @@ public:
 
     const String &TranslateImpl(const String &key)
     {
+		std::lock_guard lock{ wordsMutex };
 		const auto &it = words.find(key);
         if (it == words.end())
         {
@@ -43,11 +45,12 @@ protected:
         {
 			auto json = JSON::Parse(path.GetWString());
 			auto &map = json["settings"]["map"];
+			std::lock_guard lock{ wordsMutex };
 
 			for (decltype(json)::iterator it = map.begin(); it != map.end(); ++it)
 			{
-				const auto &item = it->items();
-				words[it.key()] = {it.value().get<std::string>(), StringEncoding::UTF8};
+				words[String{ it.key(), StringEncoding::UTF8 }] =
+					String{ it.value().get<std::string>(), StringEncoding::UTF8 };
 			}
         }
         catch (const std::exception &e)
@@ -69,11 +72,17 @@ public:
 
     static const std::map<String, String> GetWords()
     {
+		std::lock_guard lock{ This.wordsMutex };
 		return This.words;
     }
 
 protected:
     std::map<String, String> words;
+
+
+
+
+    std::mutex wordsMutex;
 
     static Translator This;
 };
