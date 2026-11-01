@@ -2846,9 +2846,20 @@ VideoPlayerContext::~VideoPlayerContext()
 	vs.videoq.Abort();
 	vs.audioq.Abort();
 	vs.subtitleq.Abort();
-	playbackPictureCapCv.notify_all();
-	playbackAudioCapCv.notify_all();
-	audioSpecCv.notify_all();
+
+
+	{
+		std::lock_guard<std::mutex> lock{ playbackPictureCapMutex };
+		playbackPictureCapCv.notify_all();
+	}
+	{
+		std::lock_guard<std::mutex> lock{ playbackAudioCapMutex };
+		playbackAudioCapCv.notify_all();
+	}
+	{
+		std::lock_guard<std::mutex> lock{ audioSpecMutex };
+		audioSpecCv.notify_all();
+	}
 
     condition.notify_all();
 

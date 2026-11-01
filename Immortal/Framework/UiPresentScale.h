@@ -43,6 +43,9 @@ class UiPresentScale
 public:
 	bool Build(Device *device);
 
+
+	void Reset();
+
 	/** Pipeline/sampler ready; scratch is created in EnsureScratch (RebuildUiCompositeTargets), not in Build. */
 	bool IsReady() const
 	{

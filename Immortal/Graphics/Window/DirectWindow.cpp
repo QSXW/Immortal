@@ -866,6 +866,14 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			return ::DefWindowProc(hWnd, msg, wParam, lParam);
         }
 
+        case WM_CLOSE:
+        {
+
+            WindowCloseEvent closeEvent;
+            DirectWindow::EventDispatcher(closeEvent);
+            return 0;
+        }
+
         case WM_DESTROY:
         {
             ::PostQuitMessage(0);

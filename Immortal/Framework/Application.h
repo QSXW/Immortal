@@ -16,6 +16,7 @@
 #include "Event/KeyEvent.h"
 #include "Event/MouseEvent.h"
 #include "Shared/IObject.h"
+#include <functional>
 #include "Graphics/LightGraphics.h"
 
 namespace Immortal
@@ -46,6 +47,9 @@ public:
     virtual void Run();
 
     virtual void Close();
+
+
+    void SetCloseRequestHandler(std::function<bool()> handler) { closeRequestHandler = std::move(handler); }
 
     void OnEvent(Event &e);
 
@@ -187,6 +191,7 @@ private:
     } runtime;
 
     LayerStack layerStack;
+    std::function<bool()> closeRequestHandler;
 
     URef<GuiLayer> gui;
 

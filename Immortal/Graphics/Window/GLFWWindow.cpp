@@ -195,6 +195,7 @@ void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t he
 
     glfwSetWindowCloseCallback(window, [](GLFWwindow* window)
     {
+        glfwSetWindowShouldClose(window, GLFW_FALSE);
         GLFWWindow *This = (GLFWWindow *)(glfwGetWindowUserPointer(window));
         WindowCloseEvent event;
         This->eventCallback(event);

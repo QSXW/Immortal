@@ -83,6 +83,11 @@ Application::Application(
 Application::~Application()
 {
 	timer.Stop();
+	if (queue)
+	{
+		Graphics::WaitIdle();
+		queue->WaitIdle();
+	}
 	MemoryAllocator::Instance.Release();
 
     for (auto &layer : layerStack)
@@ -95,6 +100,13 @@ Application::~Application()
     gui->OnDetach();
 	gui.Reset();
 
+
+
+	uiPresentScale.Reset();
+	uiInternalMsaaRT.Reset();
+	uiInternalColorRT.Reset();
+	highResolutionRenderTarget.Reset();
+	MSAARenderTarget.Reset();
     Graphics::Release();
 
     commandBuffers.clear();
@@ -365,23 +377,34 @@ void Application::OnRender()
     }
 
 	Graphics::Execute<AsyncTask>(AsyncTaskType::BeginRecording);
-
-    if (!runtime.minimized)
+	try
 	{
-		// Failed fence polls do not produce an ImGui frame.  Advancing this
-		// clock for them makes UI animations use only the final retry interval
-		// instead of the elapsed time between rendered frames.
-		Time::DeltaTime = timer.tick<Timer::Seconds>();
-		// A chart must be submitted again by visible settings content each frame.
-		hdrCalibrationPreview = {};
-		gui->Begin();
-		gui->Render();
-		gui->End();
-
-		for (Layer *layer : layerStack)
+		if (!runtime.minimized)
 		{
-			layer->OnUpdate();
+			// Failed fence polls do not produce an ImGui frame.  Advancing this
+			// clock for them makes UI animations use only the final retry interval
+			// instead of the elapsed time between rendered frames.
+			Time::DeltaTime = timer.tick<Timer::Seconds>();
+			// A chart must be submitted again by visible settings content each frame.
+			hdrCalibrationPreview = {};
+			gui->Begin();
+			gui->Render();
+			gui->End();
+
+			for (Layer *layer : layerStack)
+			{
+				layer->OnUpdate();
+			}
 		}
+	}
+	catch (...)
+	{
+
+
+		Graphics::Execute<AsyncTask>(AsyncTaskType::EndRecording);
+		Graphics::Execute<AsyncTask>(AsyncTaskType::Submiting);
+		rendering = false;
+		throw;
 	}
 
     Graphics::Execute<AsyncTask>(AsyncTaskType::EndRecording);
@@ -463,6 +486,7 @@ void Application::Run()
 
 void Application::Close()
 {
+    if (closeRequestHandler && !closeRequestHandler()) return;
     runtime.running = false;
 }
 
@@ -486,10 +510,8 @@ void Application::OnEvent(Event &e)
 
 bool Application::OnWindowClosed(WindowCloseEvent &e)
 {
-    /* Wait all threads to finish before closing */
-
-    runtime.running = false;
-    return !runtime.running;
+    Close();
+    return true;
 }
 
 bool Application::OnWindowResize(WindowResizeEvent &e)

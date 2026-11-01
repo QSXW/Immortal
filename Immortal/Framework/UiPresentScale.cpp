@@ -6,6 +6,18 @@
 namespace Immortal
 {
 
+void UiPresentScale::Reset()
+{
+	computeSet.Reset();
+	scratch.Reset();
+	linearSampler.Reset();
+	computePipeline.Reset();
+	built = false;
+	scratchFormat = Format::None;
+	scratchW = 0;
+	scratchH = 0;
+}
+
 bool UiPresentScale::Build(Device *device)
 {
 	if (!device)
