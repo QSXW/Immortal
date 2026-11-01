@@ -2122,6 +2122,7 @@ public:
     WIDGET_SET_PROPERTY(HoveredColor,   hoveredColor,    uint32_t)
     WIDGET_SET_PROPERTY(ActiveItemId,   activeItemId,    ImGuiID, 0    )
     WIDGET_SET_PROPERTY(ManualOpen,     manualOpen,      bool,    false)
+    WIDGET_SET_PROPERTY(ItemHeight,     itemHeight,      float,   34.0f)
 
 public:
 	WRightClickPopup(Widget *parent = nullptr);

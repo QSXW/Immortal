@@ -310,8 +310,10 @@ bool WMenu::Draw()
 					continue;
 				}
 
+				const bool enabled = !item.isEnabled || item.isEnabled();
 				if (item.type == MenuItemType::Item)
 				{
+					ImGui::BeginDisabled(!enabled);
 					const bool selected = ImGui::Selectable(
 						"##menu_item",
 						false,
@@ -356,14 +358,15 @@ bool WMenu::Draw()
 							item.tips.c_str());
 					}
 
-					if (selected && item.callback)
+					ImGui::EndDisabled();
+					if (selected && enabled && item.callback)
 					{
 						item.callback();
 					}
 				}
 				else
 				{
-					if (ImGui::BeginMenu(item.name.c_str()))
+					if (ImGui::BeginMenu(item.name.c_str(), enabled))
 					{
 						if (item.callback)
 						{

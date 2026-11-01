@@ -21,6 +21,8 @@ struct MenuItem
 	MenuItemType type;
 
 	std::vector<MenuItem> nextItems;
+
+	std::function<bool()> isEnabled;
 };
 
 class IMMORTAL_API WMenu : public Widget

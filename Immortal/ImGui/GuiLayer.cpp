@@ -325,9 +325,9 @@ void GuiLayer::OnAttach()
     style.ScrollbarSize        = 16.0f;
     style.DockingSeparatorSize = 1.2f;
 	style.DockingTabBarUnified    = true;
-	style.DockingTabBarFontSize   = 20.0f;
-	style.DockingTabBarPadding    = ImVec2{ 12.0f, 1.0f }; // 20 px text + 2 px padding = 22 px tabs.
-	style.TabRounding            = 8.0f;
+	style.DockingTabBarFontSize   = 16.0f;
+	style.DockingTabBarPadding    = ImVec2{ 12.0f, 6.0f };
+	style.TabRounding            = 6.0f;
 	style.TabBorderSize          = 0.0f;
 	style.TabBarBorderSize       = 0.0f;
 	style.TabBarOverlineSize     = 2.0f;
@@ -391,7 +391,8 @@ void GuiLayer::SetUiLayoutScale(float scale)
         return;
     }
 
-    scale = std::max(0.01f, scale);
+    scale = std::isfinite(scale) ? std::clamp(scale, 1.0f, 2.5f) : 1.0f;
+    uiLayoutScale = scale;
     ImGuiStyle &style = ImGui::GetStyle();
     ImVec4 colors[ImGuiCol_COUNT];
     for (int i = 0; i < ImGuiCol_COUNT; i++)
@@ -770,6 +771,10 @@ void GuiLayer::Render()
 {
     {
 		FontSizeStack fontSize{ NotoSans.Bold, 18.f};
+
+
+		mainFontSize = ImGui::GetFontSize();
+		mainFrameHeight = ImGui::GetFrameHeight();
 		StyleVarStack<float> styleVar1{
 		    { ImGuiStyleVar_ScrollbarRounding, 0.0f},
 		    { ImGuiStyleVar_ScrollbarSize,     16.0f}

@@ -42,7 +42,6 @@ constexpr float kRightClickIconSize = 18.f;
 constexpr float kRightClickIconColumn = kRightClickIconSize + 8.f;
 constexpr float kRightClickMinItemWidth = 220.f;
 constexpr float kRightClickMaxItemWidth = 284.f;
-constexpr float kRightClickItemHeight = 34.f;
 constexpr float kRightClickShadowSize = 20.f;
 constexpr ImU32 kRightClickSepCol = IM_COL32(255, 255, 255, 18);
 constexpr ImU32 kRightClickBorderCol = IM_COL32(255, 255, 255, 24);
@@ -88,13 +87,13 @@ void SelectDockedWindow(ImGuiWindow *window)
 	node->VisibleWindow = window;
 }
 
-float RightClickPopupContentHeight(const std::vector<WRightClickPopup::Item> &items)
+float RightClickPopupContentHeight(const std::vector<WRightClickPopup::Item> &items, float itemHeight)
 {
 	const float sepBlockH = kRightClickPad + ImGui::GetStyle().SeparatorSize + kRightClickPad;
 	float contentH = 0.f;
 	for (const auto &entry : items)
 	{
-		contentH += entry.text.empty() ? sepBlockH : kRightClickItemHeight;
+		contentH += entry.text.empty() ? sepBlockH : itemHeight;
 	}
 	return contentH;
 }
@@ -125,11 +124,11 @@ float RightClickPopupItemWidth(const std::vector<WRightClickPopup::Item> &items)
 		kRightClickMaxItemWidth);
 }
 
-ImVec2 RightClickPopupWindowSize(const std::vector<WRightClickPopup::Item> &items)
+ImVec2 RightClickPopupWindowSize(const std::vector<WRightClickPopup::Item> &items, float itemHeight)
 {
 	return {
 		RightClickPopupItemWidth(items) + kRightClickPad * 2.f,
-		RightClickPopupContentHeight(items) + kRightClickPad * 2.f
+		RightClickPopupContentHeight(items, itemHeight) + kRightClickPad * 2.f
 	};
 }
 
@@ -174,7 +173,8 @@ bool DrawRightClickPopupItems(
 	ImU32 hoverF,
 	ImU32 activeF,
 	ImU32 selectedAccentF,
-	ImGuiWindowFlags windowFlags)
+	ImGuiWindowFlags windowFlags,
+	float itemHeight)
 {
 	bool activated = false;
 	const float lineHeight = ImGui::GetTextLineHeight();
@@ -205,7 +205,7 @@ bool DrawRightClickPopupItems(
 		const ImGuiID submenuId = hasChildren ? window->GetID("##submenu") : 0;
 		const bool submenuOpen = hasChildren && ImGui::IsPopupOpen(submenuId, 0);
 		const ImVec2 pos = window->DC.CursorPos;
-		const ImVec2 size = ImVec2(itemWidth, kRightClickItemHeight);
+		const ImVec2 size = ImVec2(itemWidth, itemHeight);
 		const ImRect bb(pos, pos + size);
 
 		ImGui::ItemSize(size, 0.f);
@@ -236,7 +236,7 @@ bool DrawRightClickPopupItems(
 				1.0f);
 		}
 
-		const float textY = bb.Min.y + ImMax(0.f, (kRightClickItemHeight - lineHeight) * 0.5f);
+		const float textY = bb.Min.y + ImMax(0.f, (itemHeight - lineHeight) * 0.5f);
 		window->DrawList->PushClipRect(bb.Min, bb.Max, true);
 		const ImU32 itemTextColor = item.enabled ? textF : ImGui::GetColorU32(ImGuiCol_TextDisabled);
 		if (item.icon != ImTextureID_Invalid)
@@ -303,7 +303,7 @@ bool DrawRightClickPopupItems(
 
 		if (hasChildren)
 		{
-			ImVec2 submenuSize = RightClickPopupWindowSize(item.children);
+			ImVec2 submenuSize = RightClickPopupWindowSize(item.children, itemHeight);
 			if (item.drawSubmenuContent)
 			{
 				submenuSize.x = ImMax(submenuSize.x, item.submenuContentSize.x + kRightClickPad * 2.0f);
@@ -335,7 +335,8 @@ bool DrawRightClickPopupItems(
 					hoverF,
 					activeF,
 					selectedAccentF,
-					windowFlags);
+					windowFlags,
+					itemHeight);
 				if (submenuActivated)
 				{
 					activated = true;
@@ -401,7 +402,6 @@ bool WDockerSpace::Draw()
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 		// ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,      { 0.0f, 0.0f });
-		ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 8.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize, 0.0f);
 		window_flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove;
 		window_flags |= ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
@@ -446,7 +446,7 @@ bool WDockerSpace::Draw()
 		}
 		if (optionalFullScreen)
 		{
-			ImGui::PopStyleVar(4);
+			ImGui::PopStyleVar(3);
 		}
 	}
 	ImGui::End();
@@ -656,7 +656,8 @@ bool WRightClickPopup::DrawForOwner(ImGuiID ownerForGate)
 	    { ImGuiStyleVar_WindowShadowSize, kRightClickShadowSize },
 	};
 
-	ImVec2 windowSize = RightClickPopupWindowSize(items);
+	const float itemHeight = std::max(GetTextLineHeight() + 8.0f, ItemHeight());
+	ImVec2 windowSize = RightClickPopupWindowSize(items, itemHeight);
 	if (mousePos.x != 0 && mousePos.y != 0 && mousePos.y + windowSize.y > g.IO.DisplaySize.y)
 	{
 		ImGui::SetNextWindowPos({ mousePos.x, mousePos.y - windowSize.y }, ImGuiCond_Always);
@@ -697,7 +698,8 @@ bool WRightClickPopup::DrawForOwner(ImGuiID ownerForGate)
 				hoverF,
 				activeF,
 				selectedAccentF,
-				windowFlags))
+				windowFlags,
+				itemHeight))
 			{
 				CloseCurrentPopup();
 			}

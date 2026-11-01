@@ -279,6 +279,10 @@ public:
 
     void Render();
 
+    float GetMainFontSize() const { return mainFontSize; }
+
+    float GetMainFrameHeight() const { return mainFrameHeight; }
+
 	void AddChild(Widget *widget);
 
     void AddPreDockspaceChild(Widget *widget);
@@ -286,6 +290,23 @@ public:
     void SetTheme();
 
     void SetUiLayoutScale(float scale);
+
+
+
+    static float LayoutScale()
+    {
+        return This ? This->uiLayoutScale : 1.0f;
+    }
+
+    static float Scale(float pixels)
+    {
+        return pixels * LayoutScale();
+    }
+
+    static ImVec2 Scale(const ImVec2 &pixels)
+    {
+        return pixels * LayoutScale();
+    }
 
     bool LoadTheme();
 
@@ -399,10 +420,31 @@ protected:
 
     bool unscaledStyleReady = false;
 
+    float uiLayoutScale = 1.0f;
+
+    float mainFontSize = 0.0f;
+
+    float mainFrameHeight = 0.0f;
+
     FileSystem::DirectoryEntry dragDropSources;
 
     bool pendingExternalFileDrop = false;
 };
+
+inline float UiLayoutScale()
+{
+    return GuiLayer::LayoutScale();
+}
+
+inline float UiScaled(float pixels)
+{
+    return GuiLayer::Scale(pixels);
+}
+
+inline ImVec2 UiScaled(const ImVec2 &pixels)
+{
+    return GuiLayer::Scale(pixels);
+}
 
 using SuperGuiLayer = GuiLayer;
 
