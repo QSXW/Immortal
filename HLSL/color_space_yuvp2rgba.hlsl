@@ -41,7 +41,6 @@ void main(uint3 DTid : SV_DispatchThreadID)
     }
 
     float4 pixel = float4(0, 0, 0, 1.0f);
-    float2 uv = (float2(DTid.xy) + 0.5f) * pushConstant.samplingFactor;
 
     // Hardware decoder surfaces may have padded rows beyond the visible
     // frame.  U/V are normalized samples, so keep their coordinates inside
@@ -62,12 +61,14 @@ void main(uint3 DTid : SV_DispatchThreadID)
         visibleChromaWidth,
         visibleChromaHeight);
     const float2 visibleChromaMax = visibleChromaExtent - 0.5f;
-    uv = min(uv, visibleChromaMax / float2(uWidth, uHeight));
-    uv = min(uv, visibleChromaMax / float2(vWidth, vHeight));
+    float2 chromaPixel = min((float2(DTid.xy) + 0.5f) / float2(outputWidth, outputHeight)
+        * visibleChromaExtent, visibleChromaMax);
+    float2 uvU = chromaPixel / float2(uWidth, uHeight);
+    float2 uvV = chromaPixel / float2(vWidth, vHeight);
 
     pixel.x = Y[DTid.xy];
-    pixel.y = U.SampleLevel(S, uv, 0);
-    pixel.z = V.SampleLevel(S, uv, 0);
+    pixel.y = U.SampleLevel(S, uvU, 0);
+    pixel.z = V.SampleLevel(S, uvV, 0);
 
     pixel.xyz *= pushConstant.nomalizedFactor;
 

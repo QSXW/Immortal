@@ -71,6 +71,10 @@ public:
     virtual Animator &GetAnimator(MediaType mediaType);
 
     double GetMaxFrameDurationForSync() const;
+
+
+    bool HasIndexedVideoFrames() const { return !indexedVideoTimestamps.empty(); }
+    bool ResolveIndexedVideoFrame(int64_t pts, Rational timebase, int64_t &framePts) const;
 #endif
 
     const String &LastError() const
@@ -82,6 +86,8 @@ public:
 
 private:
 	void SetAnimator();
+
+    void CacheIndexedVideoFrames();
 
     int OpenWithWin32FileIO(const AVInputFormat *inputFormat, AVDictionary **options);
 
@@ -101,6 +107,9 @@ private:
     AVCodecContext *codecs[4];
 
     std::vector<AVStream *> streams;
+
+    std::vector<int64_t> indexedVideoTimestamps;
+    Rational indexedVideoTimebase{};
 
 public:
     virtual const String &GetSource() const override;

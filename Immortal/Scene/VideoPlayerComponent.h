@@ -77,6 +77,15 @@ struct VideoPlayerComponent : public IObject, public Component
 
     Picture GetLivePicture();
 
+
+
+    Picture GetTimelinePicture(int64_t pts, Rational timebase);
+
+
+
+
+    Picture GetExportPicture(int64_t pts, Rational timebase);
+
     Picture GetPicture();
 
     Picture GetAudioFrame();
@@ -156,7 +165,7 @@ struct VideoPlayerComponent : public IObject, public Component
 
     /// Pull mixed audio samples directly (used by Montage's `AudioMixer`).
     /// Only meaningful when the player was opened with `StreamEnabledFlags::AudioMixerMode`.
-    /// Returns the number of bytes filled (may be 0 if no decoded audio is yet available).
+
     uint32_t PullAudio(uint8_t *data, uint32_t samples);
 
     /// Configure the desired output audio spec (sample rate, channels, format).
@@ -167,11 +176,19 @@ struct VideoPlayerComponent : public IObject, public Component
     /// the ffplay-style display clock.
     void SetTimelineDecodeDrive(bool enable);
 
+    bool UsesIndexedTimelineSampling() const;
+
+    Picture GetIndexedTimelinePicture(int64_t pts, Rational timebase, bool allowPendingFrame = false);
+
+    void SetIndexedTimelineLookahead(int64_t pts, Rational timebase);
+
     URef<VideoPlayerContext> player;
 
     double speed = 1.0f;
 
     Picture currentPicture;
+    std::array<Picture, 2> indexedTimelinePictures;
+    size_t indexedTimelinePictureCursor = 0;
 
     double  videoFrameTimer         = 0.0;
     bool    videoFrameTimerInit     = false;
@@ -186,6 +203,9 @@ struct VideoPlayerComponent : public IObject, public Component
     TimelineFrameWindow timelineFrameWindow;
     int64_t timelinePinnedPicturePts = std::numeric_limits<int64_t>::min();
     Rational timelinePinnedPictureTimebase{};
+    int64_t exportRequestedPts = std::numeric_limits<int64_t>::min();
+    int64_t exportPreviousFramePts = std::numeric_limits<int64_t>::min();
+    Rational exportPreviousFrameTimebase{};
 };
 
 }

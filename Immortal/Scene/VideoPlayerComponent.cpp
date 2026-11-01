@@ -883,6 +883,9 @@ public:
     /// Timeline compositor enables this so exact seek / step uses the decoded-frame caches;
     /// normal playback still follows the ffplay-style display clock.
     bool timelineDecodeDrive = false;
+    std::atomic<bool> indexedTimelineSampling{false};
+    std::atomic<int64_t> indexedTimelineTarget{std::numeric_limits<int64_t>::min()};
+    std::atomic<int64_t> indexedTimelineLookahead{std::numeric_limits<int64_t>::min()};
 
     /// Becomes true once `SetAudioOutputSpec(...)` has been called with a
     /// successful `SampleConverter::SetOptions`. The audio decode thread for
@@ -2007,6 +2010,8 @@ void VideoPlayerContext::Playback()
 // ---------------------------------------------------------------------------
 void VideoPlayerContext::ReadThreadPlayback()
 {
+    std::array<int64_t, 2> dispatchedIndexedTargets{
+        std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::min()};
 	const int maxVideoPackets = std::max(MIN_FRAMES * 4, kCacheSize * 8);
 	// TrueHD in Blu-ray transport streams can exceed 1,000 packets per second.
 	// A 100-packet queue only buffers a few display frames and repeatedly stalls
@@ -2038,8 +2043,47 @@ void VideoPlayerContext::ReadThreadPlayback()
 		if (vs.seekReq.load())
 		{
 			HandleSeekInReadThread();
+            dispatchedIndexedTargets.fill(std::numeric_limits<int64_t>::min());
 			continue;
 		}
+
+        if (indexedTimelineSampling.load(std::memory_order_acquire))
+        {
+            const auto wasDispatched = [&](int64_t value) {
+                return value == std::numeric_limits<int64_t>::min() ||
+                    value == dispatchedIndexedTargets[0] || value == dispatchedIndexedTargets[1];
+            };
+            int64_t target = indexedTimelineTarget.load(std::memory_order_acquire);
+            if (target != std::numeric_limits<int64_t>::min() && wasDispatched(target))
+                target = indexedTimelineLookahead.load(std::memory_order_acquire);
+            if (wasDispatched(target) ||
+                pictures.size() >= 2 || vs.videoq.PacketCount() >= 2)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+
+
+
+            const int serial = vs.videoq.SerialSnapshot();
+            CodedFrame packet;
+            CodecError result;
+            {
+                std::unique_lock lock{mutex.demux};
+                result = demuxer->Seek(MediaType::Video, target,
+                    std::numeric_limits<int64_t>::min(), target);
+                if (result == CodecError::Success)
+                {
+                    do { result = demuxer->Read(&packet); }
+                    while (result == CodecError::Success && packet.GetType() != MediaType::Video && !state.exited);
+                }
+            }
+            if (result == CodecError::Success && !vs.seekReq.load(std::memory_order_acquire))
+                vs.videoq.PutIfSerial(std::move(packet), 2, SIZE_MAX, serial);
+            dispatchedIndexedTargets[0] = dispatchedIndexedTargets[1];
+            dispatchedIndexedTargets[1] = target;
+            continue;
+        }
 
 		if (vs.pause.load())
 		{
@@ -2713,6 +2757,13 @@ void VideoPlayerContext::Transcode()
 // ---------------------------------------------------------------------------
 uint64_t VideoPlayerContext::Seek(MediaType type, int64_t pts, int64_t min, int64_t max)
 {
+    if (type == MediaType::Video && indexedTimelineSampling.load(std::memory_order_acquire))
+    {
+        int64_t selected = pts;
+        auto *format = demuxer.InterpretAs<Vision::FFFormat>();
+        format->ResolveIndexedVideoFrame(pts, demuxer->GetAnimator(type).TimebaseRational, selected);
+        indexedTimelineTarget.store(selected, std::memory_order_release);
+    }
 	if (mode == VideoPlayerMode::Playing)
 	{
 		uint64_t requestSerial = 0;
@@ -3135,6 +3186,60 @@ void VideoPlayerComponent::SetTimelineDecodeDrive(bool enable)
 		return;
 	}
 	player->timelineDecodeDrive = enable;
+    const auto *format = player->demuxer.InterpretAs<Vision::FFFormat>();
+    player->indexedTimelineSampling.store(enable && player->mode == VideoPlayerMode::Playing &&
+        player->decoder && !player->audioDecoder && !player->subtitleDecoder &&
+        format && format->HasIndexedVideoFrames(), std::memory_order_release);
+}
+
+bool VideoPlayerComponent::UsesIndexedTimelineSampling() const
+{
+    return player && player->indexedTimelineSampling.load(std::memory_order_acquire);
+}
+
+void VideoPlayerComponent::SetIndexedTimelineLookahead(int64_t pts, Rational timebase)
+{
+    int64_t target;
+    if (UsesIndexedTimelineSampling() &&
+        player->demuxer.InterpretAs<Vision::FFFormat>()->ResolveIndexedVideoFrame(pts, timebase, target))
+        player->indexedTimelineLookahead.store(target, std::memory_order_release);
+}
+
+Picture VideoPlayerComponent::GetIndexedTimelinePicture(int64_t pts, Rational timebase, bool allowPendingFrame)
+{
+    int64_t target;
+    if (!UsesIndexedTimelineSampling() ||
+        !player->demuxer.InterpretAs<Vision::FFFormat>()->ResolveIndexedVideoFrame(pts, timebase, target))
+        return {};
+    player->indexedTimelineTarget.store(target, std::memory_order_release);
+    if (player->HasPendingSeek()) return {};
+    const Rational sourceTimebase = GetAnimator(MediaType::Video)->TimebaseRational;
+    Picture newestCompleted;
+
+
+    for (size_t count = 0; count < 8; ++count)
+    {
+        Picture next = player->GetPicture();
+        if (!next) break;
+        indexedTimelinePictures[indexedTimelinePictureCursor++ % indexedTimelinePictures.size()] = next;
+
+        if (next.GetTimestamp() != player->indexedTimelineLookahead.load(std::memory_order_acquire))
+            newestCompleted = next;
+        player->PopPicture();
+    }
+    if (allowPendingFrame && newestCompleted) currentPicture = newestCompleted;
+    for (const Picture &cached : indexedTimelinePictures)
+        if (HasComparablePts(cached) && ComparePicturePts(cached, target, sourceTimebase) == 0)
+            currentPicture = cached;
+    if (!HasComparablePts(currentPicture) ||
+        (!allowPendingFrame && ComparePicturePts(currentPicture, target, sourceTimebase) != 0))
+        return {};
+    videoSeekTargetPts = std::numeric_limits<int64_t>::min();
+    videoSeekTargetTimebase = {};
+    videoSeekRequestSerial = 0;
+    videoSeekForceDecode = false;
+    videoFrameTimerInit = false;
+    return currentPicture;
 }
 
 static inline int64_t RescaleTimestamp(int64_t timestamp, int64_t a, int64_t b)
@@ -3147,6 +3252,7 @@ static inline int64_t RescaleTimestamp(int64_t timestamp, int64_t a, int64_t b)
 // ---------------------------------------------------------------------------
 Picture VideoPlayerComponent::GetLivePicture()
 {
+	exportRequestedPts = std::numeric_limits<int64_t>::min();
 	if (player->mode != VideoPlayerMode::Playing)
 	{
 		Animator *animator = GetAnimator(MediaType::Video);
@@ -3429,6 +3535,161 @@ Picture VideoPlayerComponent::GetLivePicture()
 	return picture;
 }
 
+Picture VideoPlayerComponent::GetTimelinePicture(int64_t pts, Rational timebase)
+{
+    if (UsesIndexedTimelineSampling()) return GetIndexedTimelinePicture(pts, timebase, true);
+    exportRequestedPts = std::numeric_limits<int64_t>::min();
+    if (!player || timebase.denominator <= 0)
+    {
+        return {};
+    }
+    const bool seeking = videoSeekTargetPts != std::numeric_limits<int64_t>::min();
+    if (seeking && !player->IsSeekApplied(videoSeekRequestSerial))
+    {
+        return {};
+    }
+    timelinePinnedPicturePts = std::numeric_limits<int64_t>::min();
+    timelinePinnedPictureTimebase = {};
+
+
+    ClearTimelineStepCaches(this);
+    bool reachedTarget = false;
+    for (size_t consumed = 0; consumed < 64; ++consumed)
+    {
+        Picture next = player->GetPicture();
+        if (!next)
+        {
+            break;
+        }
+        if (ComparePicturePts(next, pts, timebase) > 0)
+        {
+
+
+            if (!currentPicture)
+            {
+                currentPicture = next;
+            }
+            reachedTarget = true;
+            break;
+        }
+        currentPicture = next;
+        player->PopPicture();
+        reachedTarget = ComparePicturePts(next, pts, timebase) == 0;
+        if (reachedTarget)
+        {
+            break;
+        }
+    }
+    if (seeking)
+    {
+        const bool reachedSeek = currentPicture &&
+            ComparePicturePts(currentPicture, videoSeekTargetPts, videoSeekTargetTimebase) >= 0;
+
+
+        if (!reachedTarget && !reachedSeek && !player->IsPlaybackDrained(MediaType::Video))
+        {
+            return {};
+        }
+        videoSeekTargetPts = std::numeric_limits<int64_t>::min();
+        videoSeekTargetTimebase = {};
+        videoSeekRequestSerial = 0;
+        videoSeekForceDecode = false;
+    }
+
+    videoFrameTimerInit = false;
+    if (currentPicture && currentPicture.GetTimebase().denominator > 0)
+    {
+        auto &vs = player->vs;
+        videoLastDisplayedPts = currentPicture.GetTimestamp() * currentPicture.GetTimebase().Normalize();
+        videoLastDisplayedSerial = vs.videoq.SerialSnapshot();
+        SetClock(vs.vidclk, videoLastDisplayedPts, videoLastDisplayedSerial);
+        SyncClockToSlave(vs.extclk, vs.vidclk);
+    }
+    return currentPicture;
+}
+
+Picture VideoPlayerComponent::GetExportPicture(int64_t pts, Rational timebase)
+{
+    if (UsesIndexedTimelineSampling()) return GetIndexedTimelinePicture(pts, timebase);
+    if (!player || timebase.numerator <= 0 || timebase.denominator <= 0)
+    {
+        return {};
+    }
+    const Animator *animator = GetAnimator(MediaType::Video);
+    if (!animator || animator->TimebaseRational.numerator <= 0 ||
+        animator->TimebaseRational.denominator <= 0)
+    {
+        return {};
+    }
+    const Rational sourceTimebase = animator->TimebaseRational;
+    const int64_t target = Vision::RationalRescale(pts, timebase, sourceTimebase);
+    const bool initialized = exportRequestedPts != std::numeric_limits<int64_t>::min();
+    if (!initialized || target != exportRequestedPts)
+    {
+
+
+        const bool covered = initialized && HasComparablePts(currentPicture) &&
+            ComparePicturePts(currentPicture, target, sourceTimebase) <= 0 &&
+            target <= exportRequestedPts;
+        const long double forwardDistance = initialized
+            ? PtsSeconds(target, sourceTimebase) - PtsSeconds(exportRequestedPts, sourceTimebase)
+            : 0.0L;
+        const bool advanceDecoder = initialized && HasComparablePts(currentPicture) &&
+            forwardDistance > 0.0L && forwardDistance <= 1.0L;
+        if (!covered && !advanceDecoder)
+        {
+
+
+            SeekToFrame(MediaType::Video, target, true);
+        }
+        exportRequestedPts = target;
+    }
+    if (!player->IsSeekApplied(videoSeekRequestSerial))
+    {
+        return {};
+    }
+
+    const auto publish = [&]() {
+        videoSeekTargetPts = std::numeric_limits<int64_t>::min();
+        videoSeekTargetTimebase = {};
+        videoSeekRequestSerial = 0;
+        videoSeekForceDecode = false;
+        timelinePinnedPicturePts = std::numeric_limits<int64_t>::min();
+        timelinePinnedPictureTimebase = {};
+        timelineSeekDirection = 0;
+        videoFrameTimerInit = false;
+        return currentPicture;
+    };
+
+
+    for (size_t consumed = 0; consumed < 64; ++consumed)
+    {
+        if (HasComparablePts(currentPicture) &&
+            ComparePicturePts(currentPicture, target, sourceTimebase) == 0)
+        {
+            return publish();
+        }
+        Picture next = player->GetPicture();
+        if (!next)
+        {
+            if (currentPicture && player->IsPlaybackDrained(MediaType::Video))
+            {
+                return publish();
+            }
+
+            return {};
+        }
+        if (ComparePicturePts(next, target, sourceTimebase) > 0)
+        {
+            if (!currentPicture) currentPicture = next;
+            return publish();
+        }
+        currentPicture = std::move(next);
+        player->PopPicture();
+    }
+    return {};
+}
+
 Picture VideoPlayerComponent::GetPicture()
 {
     return player->GetPicture();
@@ -3453,11 +3714,18 @@ void VideoPlayerComponent::PopAudioFrame()
 
 void VideoPlayerComponent::Seek(MediaType type, int64_t pts, int64_t min, int64_t max)
 {
+    if (type == MediaType::Video) exportRequestedPts = std::numeric_limits<int64_t>::min();
     (void)player->Seek(type, pts, min, max);
 }
 
 void VideoPlayerComponent::SeekToFrame(MediaType type, int64_t pts, bool forceDecode)
 {
+	if (type == MediaType::Video)
+	{
+		exportRequestedPts = std::numeric_limits<int64_t>::min();
+		exportPreviousFramePts = std::numeric_limits<int64_t>::min();
+		exportPreviousFrameTimebase = {};
+	}
 	Animator *animator = GetAnimator(type);
 	if (type == MediaType::Video && animator)
 	{
@@ -3546,6 +3814,11 @@ void VideoPlayerComponent::SeekToFrame(MediaType type, int64_t pts, bool forceDe
 		timelineSeekDirection = seekDirection;
 		currentPicture = {};
 	}
+    if (type == MediaType::Video)
+    {
+        indexedTimelinePictures = {};
+        player->indexedTimelineLookahead.store(std::numeric_limits<int64_t>::min(), std::memory_order_release);
+    }
 	uint64_t requestSerial = player->Seek(
 		type,
 		pts,

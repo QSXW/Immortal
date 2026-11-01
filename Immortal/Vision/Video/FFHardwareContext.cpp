@@ -391,6 +391,15 @@ static CodecError ConfigureDecoder(DecoderContext *context, AVCodecContext **cod
         (*codec)->pkt_timebase = context->stream->time_base;
     }
     (*codec)->thread_count = context->deviceType == AV_HWDEVICE_TYPE_NONE ? 16 : 1;
+    if (context->deviceType == AV_HWDEVICE_TYPE_NONE &&
+        (*codec)->codec_id == AV_CODEC_ID_DNXHD &&
+        (context->selected.codec->capabilities & AV_CODEC_CAP_SLICE_THREADS))
+    {
+
+
+
+        (*codec)->thread_type = FF_THREAD_SLICE;
+    }
     (*codec)->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
     return CodecError::Success;
 }

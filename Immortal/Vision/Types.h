@@ -483,6 +483,7 @@ enum class CodecId
 	RAW,
 	PCM_S16,
 	APV,
+	FFV1,
 	H264 = AVC,
 	H265 = HEVC,
 	H266 = VVC,

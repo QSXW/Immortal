@@ -40,7 +40,6 @@ void main(uint3 DTid : SV_DispatchThreadID)
     }
 
     float4 pixel = float4(0, 0, 0, 1.0f);
-    float2 uv = (float2(DTid.xy) + 0.5f) * pushConstant.samplingFactor;
 
     // QSV surfaces are aligned to the decoder's allocation height.  The
     // visible frame can therefore end before the backing NV12 resource (for
@@ -61,6 +60,10 @@ void main(uint3 DTid : SV_DispatchThreadID)
         visibleChromaWidth,
         visibleChromaHeight);
     const float2 chromaExtent = float2(chromaWidth, chromaHeight);
+
+
+    float2 uv = (float2(DTid.xy) + 0.5f) / float2(outputWidth, outputHeight)
+        * visibleChromaExtent / chromaExtent;
     uv = min(uv, (visibleChromaExtent - 0.5f) / chromaExtent);
 
     pixel.x  = Y[DTid.xy];

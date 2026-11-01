@@ -732,6 +732,8 @@ static AVCodecID Cast(CodecId id)
 			return AV_CODEC_ID_QDRAW;
 		case CodecId::MPEG4:
 			return AV_CODEC_ID_MPEG4;
+		case CodecId::FFV1:
+			return AV_CODEC_ID_FFV1;
 		case CodecId::PCM_S16:
 			return AV_CODEC_ID_PCM_S16LE;
 		case CodecId::None:
@@ -745,6 +747,9 @@ static const char *QueryEncodecById(const CodecId id)
 {
     switch (id)
     {
+	case CodecId::FFV1:
+		return "ffv1";
+
 	case CodecId::AAC:
 		return "aac";
 
@@ -2063,12 +2068,8 @@ Scaler::~Scaler()
 
 void Scaler::Init(uint32_t srcW, uint32_t srcH, int srcFormat, uint32_t dstW, uint32_t dstH, int dstFormat, int flags)
 {
-	if (handle)
-	{
-		sws_freeContext(handle);
-		handle = nullptr;
-	}
-	handle = sws_getContext(srcW, srcH, (AVPixelFormat) srcFormat, dstW, dstH, (AVPixelFormat)dstFormat, flags, nullptr, nullptr, nullptr);
+	handle = sws_getCachedContext(handle, srcW, srcH, (AVPixelFormat)srcFormat,
+		dstW, dstH, (AVPixelFormat)dstFormat, flags, nullptr, nullptr, nullptr);
 }
 
 void Scaler::Init(uint32_t srcW, uint32_t srcH, Format srcFormat, uint32_t dstW, uint32_t dstH, Format dstFormat, Filter filter)
@@ -3361,16 +3362,38 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 			picture.GetWidth()  != handle->width ||
 			picture.GetHeight() != handle->height)
         {
+
+
+
+
+            scaler.Init(picture.GetWidth(), picture.GetHeight(), picture.GetFormat(),
+                handle->width, handle->height, CAST(handle->pix_fmt), Filter::Bilinear);
             if (!scaler)
+                return CodecError::OutOfMemory;
+            if (!this->picture || this->picture.GetWidth() != handle->width ||
+                this->picture.GetHeight() != handle->height ||
+                this->picture.GetFormat() != CAST(handle->pix_fmt))
             {
-				scaler.Init(picture.GetWidth(), picture.GetHeight(), picture.GetFormat(), handle->width, handle->height, CAST(handle->pix_fmt), Filter::Bilinear);
                 this->picture = Picture{ handle->width, handle->height, CAST(handle->pix_fmt), true };
             }
+
+
+
+            const AVPixFmtDescriptor *sourceDescriptor = av_pix_fmt_desc_get(format);
+            const bool sourceFullRange = (sourceDescriptor && (sourceDescriptor->flags & AV_PIX_FMT_FLAG_RGB)) ||
+                (picture.GetFlags() & PictureFlags::FullRange);
+            ColorSpace outputSpace = ColorSpace::BT709;
+            if (handle->colorspace == AVCOL_SPC_BT470BG || handle->colorspace == AVCOL_SPC_SMPTE170M)
+                outputSpace = ColorSpace::BT601;
+            else if (handle->colorspace == AVCOL_SPC_BT2020_NCL || handle->colorspace == AVCOL_SPC_BT2020_CL)
+                outputSpace = ColorSpace::BT2020;
+            scaler.ConfigureColorConversion(outputSpace, sourceFullRange, handle->color_range == AVCOL_RANGE_JPEG);
 
 			CodecError ret = scaler.Scale(this->picture, picture);
 			if (ret != CodecError::Success)
 			{
 				CLOG_ERROR("Failed to scale picture");
+				return ret;
 			}
 			ref = this->picture;
         }

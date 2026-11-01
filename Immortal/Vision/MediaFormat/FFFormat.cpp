@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <algorithm>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -252,10 +253,10 @@ static void SetDefaultInputOpenOptions(AVDictionary **options)
 	av_dict_set(options, "probesize", "67108864", 0);
 	av_dict_set(options, "analyzeduration", "10000000", 0);
 
-	// The MP3 demuxer does not populate its Xing/Info seek table by default.
-	// Unknown private options remain in the dictionary for other demuxers and
-	// are freed by the caller, so this only changes raw MP2/MP3 inputs.
-	av_dict_set(options, "usetoc", "1", 0);
+
+
+
+	av_dict_set(options, "usetoc", "0", 0);
 }
 
 static void SetDirectShowInputOpenOptions(AVDictionary **options)
@@ -821,15 +822,6 @@ CodecError FFFormat::Open(const String &_filepath)
 		return CodecError::ExternalFailed;
 	}
 
-	// Xing/Info provides a coarse VBR table and `usetoc` turns it into an
-	// FFmpeg index. FAST_SEEK additionally gives CBR and legacy MP3 files
-	// without a TOC a byte-scaled, frame-synchronised fallback instead of a
-	// potentially full-file linear scan.
-	if (IsRawMp3Input(handle))
-	{
-		handle->flags |= AVFMT_FLAG_FAST_SEEK;
-	}
-
 	auto options = GenerateStreamInfo(handle);
 	ret = avformat_find_stream_info(handle, options);
 	if (ret < 0)
@@ -843,6 +835,7 @@ CodecError FFFormat::Open(const String &_filepath)
 	streamIndex[AVMEDIA_TYPE_SUBTITLE] = av_find_best_stream(handle, AVMEDIA_TYPE_SUBTITLE, streamIndex[AVMEDIA_TYPE_SUBTITLE], streamIndex[AVMEDIA_TYPE_AUDIO] >= 0 ? streamIndex[AVMEDIA_TYPE_AUDIO] : streamIndex[AVMEDIA_TYPE_VIDEO], nullptr, 0);
 
 	SetAnimator();
+	CacheIndexedVideoFrames();
 
     return CodecError::Success;
 }
@@ -1049,6 +1042,51 @@ void FFFormat::Close()
 	}
 }
 
+void FFFormat::CacheIndexedVideoFrames()
+{
+    indexedVideoTimestamps.clear();
+    const int index = streamIndex[(int)MediaType::Video];
+    if (!handle || !handle->iformat || !handle->pb ||
+        !(handle->pb->seekable & AVIO_SEEKABLE_NORMAL) || index < 0 ||
+        !strstr(handle->iformat->name, "mov")) return;
+    AVStream *stream = handle->streams[index];
+
+
+    const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_DNXHD);
+    if (stream->codecpar->codec_id != AV_CODEC_ID_DNXHD ||
+        !codec || !(codec->capabilities & AV_CODEC_CAP_SLICE_THREADS) ||
+        stream->codecpar->video_delay != 0 || stream->start_time != 0 ||
+        stream->time_base.num <= 0 || stream->time_base.den <= 0 ||
+        stream->nb_frames <= 0 ||
+        avformat_index_get_entries_count(stream) != stream->nb_frames) return;
+    indexedVideoTimestamps.reserve((size_t)stream->nb_frames);
+    for (int i = 0; i < stream->nb_frames; ++i)
+    {
+        const AVIndexEntry *entry = avformat_index_get_entry(stream, i);
+        if (!entry || !(entry->flags & AVINDEX_KEYFRAME) ||
+            (entry->flags & AVINDEX_DISCARD_FRAME) || entry->timestamp < 0 ||
+            (!indexedVideoTimestamps.empty() && entry->timestamp <= indexedVideoTimestamps.back()))
+        {
+            indexedVideoTimestamps.clear();
+            return;
+        }
+        indexedVideoTimestamps.push_back(entry->timestamp);
+    }
+    indexedVideoTimebase = {stream->time_base.num, stream->time_base.den};
+}
+
+bool FFFormat::ResolveIndexedVideoFrame(int64_t pts, Rational timebase, int64_t &framePts) const
+{
+    if (indexedVideoTimestamps.empty() || timebase.numerator <= 0 || timebase.denominator <= 0)
+        return false;
+
+    const long double target = (long double)pts * timebase.numerator * indexedVideoTimebase.denominator /
+        ((long double)timebase.denominator * indexedVideoTimebase.numerator);
+    auto it = std::upper_bound(indexedVideoTimestamps.begin(), indexedVideoTimestamps.end(), target);
+    framePts = it == indexedVideoTimestamps.begin() ? *it : *std::prev(it);
+    return true;
+}
+
 CodecError FFFormat::Read(CodedFrame *pCodedFrame)
 {
 	char err[64];
@@ -1211,6 +1249,26 @@ CodecError FFFormat::GetStreamInfo(MediaType type, CodecInfo &streamInfo)
 		.sampleAspectRatio = { sampleAspectRatio.num, sampleAspectRatio.den },
 		.displayOrientation = {}
 	};
+
+
+
+    if (type == MediaType::Video)
+    {
+        const AVPacketSideData *sideData = av_packet_side_data_get(
+            codecpar->coded_side_data, codecpar->nb_coded_side_data,
+            AV_PKT_DATA_DISPLAYMATRIX);
+        if (sideData && sideData->data && sideData->size >= 9 * sizeof(int32_t))
+        {
+            const double angle = av_display_rotation_get(
+                reinterpret_cast<const int32_t *>(sideData->data));
+            if (std::isfinite(angle))
+            {
+                const int rotation = (static_cast<int>(std::lround(angle)) + 360) % 360;
+                if (rotation % 90 == 0)
+                    streamInfo.displayOrientation.anticlockwiseRotation = -rotation;
+            }
+        }
+    }
 
     if (codecpar->codec_id == AV_CODEC_ID_NONE)
     {
