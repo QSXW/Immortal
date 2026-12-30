@@ -2404,6 +2404,11 @@ FFCodec::~FFCodec()
 		swr_free(&swrContext);
 	}
 
+    if (rescaledSamples)
+    {
+        av_freep(&rescaledSamples[0]);
+        av_freep(&rescaledSamples);
+    }
     memoryResource.Reset();
 }
 
@@ -3311,16 +3316,20 @@ Picture FFCodec::ScaleToSupportFormat(AVFrame *frame)
 	return picture;
 }
 
-CodecError FFCodec::SendAudioFifo()
+CodecError FFCodec::SendAudioFifo(bool final)
 {
-	char err[64] = {};
-    while (fifo.Size() >= handle->frame_size)
+    if (!fifo || handle->frame_size <= 0)
+        return CodecError::InvalidArguments;
+
+    while (fifo.Size() >= handle->frame_size || (final && fifo.Size() > 0))
     {
 		AVFrameWrapper wrapper{};
 		AVFrame *frame = wrapper;
 
-		int frameSize = std::min(fifo.Size(), handle->frame_size);
-		frame->nb_samples  = frameSize;
+        const int frameSize = std::min(fifo.Size(), handle->frame_size);
+        const bool smallLastFrame = handle->codec->capabilities &
+            (AV_CODEC_CAP_SMALL_LAST_FRAME | AV_CODEC_CAP_VARIABLE_FRAME_SIZE);
+        frame->nb_samples = smallLastFrame ? frameSize : handle->frame_size;
         frame->format      = handle->sample_fmt;
 		frame->sample_rate = handle->sample_rate;
 		av_channel_layout_copy(&frame->ch_layout, &handle->ch_layout);
@@ -3328,7 +3337,7 @@ CodecError FFCodec::SendAudioFifo()
         int ret = av_frame_get_buffer(frame, 0);
 		if (ret < 0)
         {
-			CLOG_ERROR("Failed to allocate buffer for frame samples - {}", AVERR_STR(ret));
+			lastError = FFmpegErrorText("Failed to allocate buffer for frame samples: ", ret);
 			return CodecError::OutOfMemory;
         }
 
@@ -3340,15 +3349,24 @@ CodecError FFCodec::SendAudioFifo()
 			return CodecError::ExternalFailed;
 		}
 
-        frame->pts = pts;
-		pts += frame->nb_samples;
-		frame->pts = av_rescale_q(frame->pts, AVRational{ 1, handle->sample_rate }, handle->time_base);
+        if (frameSize < frame->nb_samples &&
+            av_samples_set_silence(frame->extended_data, frameSize, frame->nb_samples - frameSize,
+                                   handle->ch_layout.nb_channels, handle->sample_fmt) < 0)
+            return CodecError::ExternalFailed;
 
-		auto error = EncodeFrame(frame);
-        if (error != CodecError::Success)
+        frame->pts = av_rescale_q(pts, AVRational{ 1, handle->sample_rate }, handle->time_base);
+        auto error = EncodeFrame(frame);
+        while (error == CodecError::Again)
         {
-			return error;
+            auto packet = ReceivePacket();
+            if (!packet)
+                return CodecError::ExternalFailed;
+            pendingAudioPackets.emplace_back(std::move(packet));
+            error = EncodeFrame(frame);
         }
+        if (error != CodecError::Success)
+            return error;
+        pts += frame->nb_samples;
     }
 
     return CodecError::Success;
@@ -3505,18 +3523,12 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 				    0,
 				    nullptr);
 
-			    ret = swr_init(swrContext);
-				if (ret < 0)
-				{
-					CLOG_ERROR("Failed to init swr - {}", AVERR_STR(ret));
-					return CodecError::ExternalFailed;
-				}
-
-                if (ret < 0)
-				{
-					CLOG_ERROR("Failed to allocate SwrContext");
-					return CodecError::OutOfMemory;
-				}
+                av_channel_layout_uninit(&intputLayout);
+                if (ret < 0 || (ret = swr_init(swrContext)) < 0)
+                {
+                    lastError = FFmpegErrorText("Failed to initialize the audio resampler: ", ret);
+                    return CodecError::ExternalFailed;
+                }
             }
 
             int intputFrameSize = picture.GetWidth();
@@ -3527,10 +3539,14 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 			    AV_ROUND_UP);
 
             ret = 0;
-            if (numSamples >= numRescaledSamples)
+            if (numSamples > numRescaledSamples)
             {
-				numRescaledSamples = numSamples;
-				rescaledSamples = nullptr;
+                if (rescaledSamples)
+                {
+                    av_freep(&rescaledSamples[0]);
+                    av_freep(&rescaledSamples);
+                }
+                numRescaledSamples = numSamples;
             }
 
 			if (!rescaledSamples)
@@ -3561,11 +3577,13 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 				return CodecError::ExternalFailed;
             }
 
-            fifo.Enqueue(rescaledSamples, ret);
+            if (ret > 0 && fifo.Enqueue(rescaledSamples, ret) < 0)
+                return CodecError::OutOfMemory;
         }
         else
         {
-			fifo.Enqueue(picture.GetDataArray(), picture.GetWidth());
+            if (fifo.Enqueue(picture.GetDataArray(), picture.GetWidth()) < 0)
+                return CodecError::OutOfMemory;
         }
 
         return SendAudioFifo();
@@ -3575,6 +3593,17 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 }
 
 CodedFrame FFCodec::GetCodedFrame() const
+{
+    if (!pendingAudioPackets.empty())
+    {
+        CodedFrame packet = std::move(pendingAudioPackets.front());
+        pendingAudioPackets.pop_front();
+        return packet;
+    }
+    return ReceivePacket();
+}
+
+CodedFrame FFCodec::ReceivePacket() const
 {
 	char err[64];
 
@@ -3616,35 +3645,25 @@ CodedFrame FFCodec::GetCodedFrame() const
 
 void FFCodec::FlushAudioFifo()
 {
-    char err[64]{};
-	int ret = swr_convert(swrContext, rescaledSamples, numRescaledSamples, nullptr, 0);
-	if (ret < 0)
-	{
-		CLOG_ERROR("Could not convert input samples - {}", AVERR_STR(ret));
-		avcodec_send_frame(handle, nullptr);
-		return;
-	}
+    if (!fifo)
+        return;
 
-	fifo.Enqueue(rescaledSamples, ret);
-	auto size = fifo.Size();
-	ret = swr_inject_silence(swrContext, handle->frame_size - size);
-    if (ret < 0)
+    if (swrContext && rescaledSamples)
     {
-		CLOG_ERROR("Could not inject silence - {}", AVERR_STR(ret));
-		avcodec_send_frame(handle, nullptr);
-		return;
+        for (;;)
+        {
+            const int samples = swr_convert(swrContext, rescaledSamples, numRescaledSamples, nullptr, 0);
+            if (samples < 0 || (samples > 0 && fifo.Enqueue(rescaledSamples, samples) < 0))
+            {
+                lastError = String{ "Failed to drain the audio resampler.", StringEncoding::ASCII };
+                return;
+            }
+            if (samples == 0)
+                break;
+        }
     }
-
-	ret = swr_convert(swrContext, rescaledSamples, numRescaledSamples, nullptr, 0);
-	if (ret < 0)
-	{
-		CLOG_ERROR("Could not convert input samples - {}", AVERR_STR(ret));
-		avcodec_send_frame(handle, nullptr);
-		return;
-	}
-	fifo.Enqueue(rescaledSamples, ret);
-
-    SendAudioFifo();
+    if (SendAudioFifo(true) != CodecError::Success && lastError.empty())
+        lastError = String{ "Failed to encode the last audio samples.", StringEncoding::ASCII };
 }
 
 void FFCodec::Flush()
@@ -3653,11 +3672,21 @@ void FFCodec::Flush()
 	{
         if (isEncoder)
         {
-			if (handle->codec_type == AVMEDIA_TYPE_AUDIO && swrContext)
+            const bool audio = handle->codec_type == AVMEDIA_TYPE_AUDIO;
+            if (audio)
+                FlushAudioFifo();
+
+            int ret = avcodec_send_frame(handle, nullptr);
+            while (audio && ret == AVERROR(EAGAIN))
             {
-				FlushAudioFifo();
+                auto packet = ReceivePacket();
+                if (!packet)
+                    break;
+                pendingAudioPackets.emplace_back(std::move(packet));
+                ret = avcodec_send_frame(handle, nullptr);
             }
-		    avcodec_send_frame(handle, nullptr);
+            if (ret < 0 && ret != AVERROR_EOF)
+                lastError = FFmpegErrorText("Failed to flush encoder: ", ret);
         }
         else
         {

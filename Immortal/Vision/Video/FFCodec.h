@@ -10,6 +10,7 @@
 #include "Graphics/LightGraphics.h"
 #include "Math/Math.h"
 
+#include <deque>
 #include <mutex>
 
 struct AVStream;
@@ -183,7 +184,7 @@ public:
 
     Picture ScaleToSupportFormat(AVFrame *frame);
 
-    CodecError SendAudioFifo();
+    CodecError SendAudioFifo(bool final = false);
 
     void FlushAudioFifo();
 
@@ -240,6 +241,8 @@ protected:
 
     CodecError EncodeFrame(AVFrame *frame);
 
+    CodedFrame ReceivePacket() const;
+
 protected:
     AVCodecContext *handle;
 
@@ -268,6 +271,8 @@ protected:
     DecodingPreference preference;
 
     AudioFifo fifo;
+
+    mutable std::deque<CodedFrame> pendingAudioPackets;
 
     AVSubtitle *subtitle;
 
