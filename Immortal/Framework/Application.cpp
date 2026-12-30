@@ -519,6 +519,7 @@ void Application::OnRender()
 			std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
 			return;
 		}
+		if (uiFrameMarker) uiFrameMarker(UiFrameStage::Begin, nullptr);
 		if (!headless)
 		{
 			swapchain->PrepareNextFrame();
@@ -571,6 +572,7 @@ void Application::OnRender()
 
 		RenderTarget *imguiRenderTarget = highResolutionRenderTarget ? highResolutionRenderTarget.Get()
 		                                                                : (MSAARenderTarget ? MSAARenderTarget.Get() : renderTarget);
+		if (uiFrameMarker) uiFrameMarker(UiFrameStage::BeforePass, commandBuffer);
 		commandBuffer->BeginRenderTarget(imguiRenderTarget, &clearValues);
 		commandBuffer->BeginEvent("ImGui::Render");
 		gui->SubmitRenderDrawCommands(commandBuffer, gpuEvent, syncValue);
@@ -597,6 +599,7 @@ void Application::OnRender()
 			commandBuffer->ResolveImage(renderTarget->GetColorAttachment(0), MSAARenderTarget->GetColorAttachment(0));
 			commandBuffer->EndEvent();
 		}
+		if (uiFrameMarker) uiFrameMarker(UiFrameStage::AfterPass, commandBuffer);
 		Ref<Buffer> captureBuffer;
 		size_t captureRowPitch = 0;
 		if (IsFrameCapturePending())
@@ -613,6 +616,7 @@ void Application::OnRender()
 	    commandBuffer->End();
 
 		queue->Submit(commandBuffer, gpuEvent, headless ? nullptr : swapchain.Get());
+		if (uiFrameMarker) uiFrameMarker(UiFrameStage::Submitted, nullptr);
 		if (!headless)
 		{
 			queue->Present(swapchain, nullptr, 0);

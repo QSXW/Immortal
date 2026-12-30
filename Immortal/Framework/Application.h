@@ -63,6 +63,14 @@ public:
 
     CommandBuffer *GetCurrentCommandBuffer() const;
 
+    Queue *GetGraphicsQueue() const { return queue.Get(); }
+
+    // Optional UI-thread profiling. Only the pass markers have a recording
+    // command buffer. Submission excludes presentation and capture readback.
+    enum class UiFrameStage { Begin, BeforePass, AfterPass, Submitted };
+    using UiFrameMarker = std::function<void(UiFrameStage, CommandBuffer *)>;
+    void SetUiFrameMarker(UiFrameMarker marker) { uiFrameMarker = std::move(marker); }
+
     void SetWindowFullscreen(bool value);
 
     bool IsWindowFullscreen() const;
@@ -284,6 +292,9 @@ public:
 	static Application *This;
 
     Configuration configuration{};
+
+private:
+    UiFrameMarker uiFrameMarker;
 };
 
 }
