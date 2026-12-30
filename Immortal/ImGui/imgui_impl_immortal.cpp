@@ -161,7 +161,24 @@ void ImGui_ImplImmortal_CreateDeviceObjects()
         IM_ASSERT(bd->fontSampler && "Failed to create font sampler");
     }
 
-    static const std::string kShaderSource = R"(
+    static const std::string kDisplaySampling = R"(
+Texture2D texture0 : register(t0);
+SamplerState sampler0 : register(s1);
+uint3 DisplayInfo(uint slot)
+{
+    uint3 info;
+    texture0.GetDimensions(0, info.x, info.y, info.z);
+    return info;
+}
+float4 DisplayTap(uint slot, float2 uv, float lod)
+{
+    return texture0.SampleLevel(sampler0, uv, lod);
+}
+)"
+#include "../../HLSL/DisplaySampling.hlsli"
+    ;
+
+    static const std::string kShaderSource = kDisplaySampling + R"(
 struct PushConstant
 {
     float4x4 uProjectionMatrix;
@@ -193,18 +210,15 @@ PS_INPUT VSMain(VS_INPUT input)
     return output;
 }
 
-Texture2D texture0 : register(t0);
-SamplerState sampler0 : register(s1);
-
 float4 PSMain(PS_INPUT input) : SV_Target
 {
-    float4 out_col = input.col * texture0.Sample(sampler0, input.uv);
+    float4 out_col = input.col * SampleDisplay(0, input.uv);
     return out_col;
 }
 
 )";
 
-        static const std::string kHLSL5_0ShaderSource = R"(
+        static const std::string kHLSL5_0ShaderSource = kDisplaySampling + R"(
 struct PushConstant
 {
     float4x4 uProjectionMatrix;
@@ -236,12 +250,9 @@ PS_INPUT VSMain(VS_INPUT input)
     return output;
 }
 
-Texture2D texture0 : register(t0);
-SamplerState sampler0 : register(s1);
-
 float4 PSMain(PS_INPUT input) : SV_Target
 {
-    float4 out_col = input.col * texture0.Sample(sampler0, input.uv);
+    float4 out_col = input.col * SampleDisplay(0, input.uv);
     return out_col;
 }
 
@@ -288,7 +299,7 @@ const GLchar *GLSL450CoreVertexShaderSource = R"(
     const GLchar *glslVertexShaderSource = GLSL450CoreVertexShaderSource;
     const GLchar *glslFragmentShaderSource = GLSL450CoreFragmentShaderSource;
 #ifndef IMGUI_DISABLE_SDF
-        static std::string kSDFShaderSource = R"(
+        static std::string kSDFShaderSource = kDisplaySampling + R"(
 struct PushConstant
 {
     float4x4 uProjectionMatrix;
@@ -336,9 +347,6 @@ PS_INPUT VSMain(VS_INPUT input)
     return output;
 }
 
-Texture2D texture0 : register(t0);
-SamplerState sampler0 : register(s1);
-
 float median(float r, float g, float b)
 {
     return max(min(r, g), min(max(r, g), b));
@@ -365,7 +373,7 @@ float msdfSmoothingWidth(float2 uv, float pixelRange)
 [earlydepthstencil] float4 PSMain(PS_INPUT input) : SV_Target
 {
     if (input.a == 0.0)
-        return input.innerColor * texture0.Sample(sampler0, input.uv);
+        return input.innerColor * SampleDisplay(0, input.uv);
     float distance;
     if (input.a >= 2.0)
     {

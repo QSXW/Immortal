@@ -39,7 +39,7 @@ Render2D::Render2D() :
     );
 
 	pointSampler  = device->CreateSampler(Filter::Nearest, AddressMode::Clamp);
-	linearSampler = device->CreateSampler(Filter::Nearest, Filter::Linear, Filter::Linear, AddressMode::Clamp, CompareOperation::Never, 0.0f, 0.0f);
+	linearSampler = device->CreateSampler(Filter::Linear, AddressMode::Clamp);
 	sampler = linearSampler;
 
     indexBuffer  = device->CreateBuffer(BufferType::Index,  sizeof(uint32_t)   * MaxIndices );
