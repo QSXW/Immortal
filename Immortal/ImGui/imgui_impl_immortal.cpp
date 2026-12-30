@@ -7,6 +7,7 @@
  */
 
 #include "imgui_impl_immortal.h"
+#include "imgui_draw_adapter.h"
 
 using namespace Immortal;
 
@@ -300,6 +301,7 @@ const GLchar *GLSL450CoreVertexShaderSource = R"(
     const GLchar *glslVertexShaderSource = GLSL450CoreVertexShaderSource;
     const GLchar *glslFragmentShaderSource = GLSL450CoreFragmentShaderSource;
 #ifndef IMGUI_DISABLE_SDF
+    static_assert(ImDrawPremultipliedImage == -1.0f, "Keep the image tag in sync with both fragment shaders");
         static std::string kSDFShaderSource = kDisplaySampling + R"(
 struct PushConstant
 {
@@ -380,8 +382,14 @@ float msdfScreenRange(float2 uv, float pixelRange, out float2 quarterPixel)
 
 [earlydepthstencil] float4 PSMain(PS_INPUT input) : SV_Target
 {
-    if (input.a == 0.0)
-        return input.innerColor * SampleDisplay(0, input.uv);
+    if (input.a == 0.0 || input.a == -1.0)
+    {
+        float4 texel = SampleDisplay(0, input.uv);
+        // Filter premultiplied texels first, then supply straight RGB to SRC_ALPHA blending.
+        if (input.a == -1.0)
+            texel.rgb /= max(texel.a, 0.000001);
+        return input.innerColor * texel;
+    }
     float distance;
     if (input.a >= 2.0)
     {
@@ -501,9 +509,12 @@ float msdfScreenRange(float2 uv, float pixelRange, out float2 quarterPixel)
 
         void main()
         {
-            if (Frag_a == 0.0)
+            if (Frag_a == 0.0 || Frag_a == -1.0)
             {
-                Out_Color = Frag_InnerColor * texture(Texture, Frag_UV);
+                vec4 texel = texture(Texture, Frag_UV);
+                if (Frag_a == -1.0)
+                    texel.rgb /= max(texel.a, 0.000001);
+                Out_Color = Frag_InnerColor * texel;
                 return;
             }
             float a = Frag_a;
