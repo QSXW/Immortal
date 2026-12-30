@@ -30,6 +30,9 @@ public:
 
     VideoOutputComponent(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo);
 
+    VideoOutputComponent(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo,
+                         const OutputMuxOptions &options);
+
     ~VideoOutputComponent();
 
     void EnqueueVideoFrame(Picture &&picture);

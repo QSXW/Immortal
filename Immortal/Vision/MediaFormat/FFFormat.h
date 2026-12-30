@@ -6,6 +6,7 @@
 #include "FileSystem/Stream.h"
 #include "String/IString.h"
 
+#include <string>
 #include <vector>
 
 struct AVCodec;
@@ -18,6 +19,15 @@ struct AVIOContext;
 struct AVCodecContext;
 namespace Immortal
 {
+struct OutputMuxOptions
+{
+    std::string title;
+    std::string artist;
+    std::string comment;
+    std::string copyright;
+    bool fastStart = false;
+};
+
 namespace Vision
 {
 
@@ -54,6 +64,9 @@ public:
 
     virtual CodecError Open(const String &filepath, Codec **pCodec, const CodecInfo *encodeInfos, uint32_t numCodec) override;
 
+    CodecError Open(const String &filepath, Codec **pCodec, const CodecInfo *encodeInfos, uint32_t numCodec,
+                    const OutputMuxOptions &options);
+
     virtual void Close() override;
 
     virtual CodecError Read(CodedFrame *codedFrame) override;
@@ -71,7 +84,6 @@ public:
     virtual Animator &GetAnimator(MediaType mediaType);
 
     double GetMaxFrameDurationForSync() const;
-
 
     bool HasIndexedVideoFrames() const { return !indexedVideoTimestamps.empty(); }
     bool ResolveIndexedVideoFrame(int64_t pts, Rational timebase, int64_t &framePts) const;

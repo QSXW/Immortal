@@ -102,7 +102,8 @@ static String FormatLastError(Vision::MediaFormat *format)
 class VideoOutput : public IObject
 {
 public:
-	VideoOutput(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo);
+	VideoOutput(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo,
+	            const OutputMuxOptions &options);
 
 	~VideoOutput();
 
@@ -293,7 +294,8 @@ private:
 	Rational muxTimebase[4] = {};
 };
 
-VideoOutput::VideoOutput(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo) :
+VideoOutput::VideoOutput(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo,
+                         const OutputMuxOptions &options) :
     codecs{},
     videoEncoder{},
     audioEncoder{},
@@ -364,16 +366,18 @@ VideoOutput::VideoOutput(const String &filepath, const CodecInfo *pEncodeInfo, u
 		}
 	}
 
+	CodecError muxOpenResult;
 	if (image)
 	{
 		muxer = new Vision::ImageFormat;
+		muxOpenResult = muxer->Open(filepath, codecs.data(), pEncodeInfo, numEncodeInfo);
 	}
 	else
 	{
-		muxer = new Vision::FFFormat;
+		auto *format = new Vision::FFFormat;
+		muxer = format;
+		muxOpenResult = format->Open(filepath, codecs.data(), pEncodeInfo, numEncodeInfo, options);
 	}
-
-	const CodecError muxOpenResult = muxer->Open(filepath, codecs.data(), pEncodeInfo, numEncodeInfo);
 	if (muxOpenResult != CodecError::Success)
 	{
 		const String muxerError = FormatLastError(muxer.Get());
@@ -689,6 +693,10 @@ void VideoOutput::EncodeLoop(MediaType type)
 		DrainEncoder(type);
 		FlushEncoder(type);
 		DrainEncoder(type);
+		if (const String error = EncoderLastError(GetEncoder(type)); !error.empty())
+		{
+			SignalFailure(error);
+		}
 	}
 
 	{
@@ -1070,7 +1078,13 @@ VideoOutputComponent::VideoOutputComponent() :
 }
 
 VideoOutputComponent::VideoOutputComponent(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo) :
-    v{ new VideoOutput{ filepath, pEncodeInfo, numEncodeInfo } }
+    VideoOutputComponent{ filepath, pEncodeInfo, numEncodeInfo, OutputMuxOptions{} }
+{
+}
+
+VideoOutputComponent::VideoOutputComponent(const String &filepath, const CodecInfo *pEncodeInfo, uint32_t numEncodeInfo,
+                                           const OutputMuxOptions &options) :
+    v{ new VideoOutput{ filepath, pEncodeInfo, numEncodeInfo, options } }
 {
 
 }

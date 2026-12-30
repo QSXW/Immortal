@@ -8,9 +8,11 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <list>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <new>
 #include <algorithm>
 
@@ -27,6 +29,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/display.h>
+#include <libavutil/opt.h>
 #include <libavutil/pixfmt.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/rational.h>
@@ -897,26 +900,57 @@ static AVCodecID CAST(const CodecId id)
 
 CodecError FFFormat::Open(const String &_filepath, Codec **pCodec, const CodecInfo *encodeInfos, uint32_t numCodec)
 {
+	return Open(_filepath, pCodec, encodeInfos, numCodec, OutputMuxOptions{});
+}
+
+CodecError FFFormat::Open(const String &_filepath, Codec **pCodec, const CodecInfo *encodeInfos, uint32_t numCodec,
+                          const OutputMuxOptions &options)
+{
 	int ret = 0;
 	char err[64] = {};
 	lastError = String{};
 
+	if (!pCodec || !encodeInfos || !numCodec || numCodec > std::size(codecs))
+	{
+		lastError = String{ "Invalid output codec list.", StringEncoding::ASCII };
+		return CodecError::InvalidArguments;
+	}
+
     const char *filepath = _filepath.c_str();
-	avformat_alloc_output_context2(&handle, nullptr, nullptr, filepath);
-    if (!handle)
+	AVFormatContext *output = nullptr;
+	ret = avformat_alloc_output_context2(&output, nullptr, nullptr, filepath);
+	std::unique_ptr<AVFormatContext, decltype(&avformat_free_context)> pending{output, avformat_free_context};
+    if (ret < 0 || !output)
     {
 		lastError = String{ "Failed to allocate output format context.", StringEncoding::ASCII };
 		CLOG_ERROR("Failed to alloc output context2 for format context");
 		return CodecError::ExternalFailed;
     }
 
-    if (!pCodec)
-    {
-		lastError = String{ "Invalid output codec list.", StringEncoding::ASCII };
-		return CodecError::InvalidArguments;
-    }
+	const auto setTag = [&](const char *key, const std::string &text) {
+		return text.empty() ? 0 : av_dict_set(&output->metadata, key, text.c_str(), 0);
+	};
+	if ((ret = setTag("title", options.title)) < 0 ||
+	    (ret = setTag("artist", options.artist)) < 0 ||
+	    (ret = setTag("comment", options.comment)) < 0 ||
+	    (ret = setTag("copyright", options.copyright)) < 0)
+	{
+		lastError = FFmpegFormatErrorText("Could not set output metadata: ", ret);
+		return CodecError::ExternalFailed;
+	}
 
-    auto fmt = handle->oformat;
+	auto fmt = output->oformat;
+	if (options.fastStart && (std::strcmp(fmt->name, "mp4") == 0 || std::strcmp(fmt->name, "mov") == 0))
+	{
+		ret = output->priv_data ? av_opt_set(output->priv_data, "movflags", "+faststart", 0) : AVERROR(EINVAL);
+		if (ret < 0)
+		{
+			lastError = FFmpegFormatErrorText("Could not enable fast start: ", ret);
+			return CodecError::ExternalFailed;
+		}
+	}
+	streams.clear();
+	streams.reserve(numCodec);
 	for (uint32_t i = 0; i < numCodec; i++)
     {
 		FFCodec *ffCodec = InterpretAs<FFCodec>(pCodec[i]);
@@ -929,13 +963,13 @@ CodecError FFFormat::Open(const String &_filepath, Codec **pCodec, const CodecIn
 
 		AVCodecContext *codec = ffCodec->GetHandle();
 		codecs[i] = codec;
-		AVStream *stream  = avformat_new_stream(handle, NULL);
+		AVStream *stream  = avformat_new_stream(output, NULL);
 		if (!stream)
 		{
 			lastError = String{ "Failed to create output stream.", StringEncoding::ASCII };
 			return CodecError::OutOfMemory;
 		}
-		stream->id        = handle->nb_streams - 1;
+		stream->id        = output->nb_streams - 1;
 		stream->time_base = codec->time_base;
 
 		int ret = avcodec_parameters_from_context(stream->codecpar, codec);
@@ -949,6 +983,7 @@ CodecError FFFormat::Open(const String &_filepath, Codec **pCodec, const CodecIn
 		if (pCodec[i]->GetMediaType() == MediaType::Video)
 		{
 			stream->avg_frame_rate = codec->framerate;
+			stream->sample_aspect_ratio = codec->sample_aspect_ratio;
 			if (codec->codec_id == AV_CODEC_ID_VP9 &&
 			    (codec->pix_fmt == AV_PIX_FMT_YUVA420P || stream->codecpar->format == AV_PIX_FMT_YUVA420P))
 			{
@@ -981,13 +1016,11 @@ CodecError FFFormat::Open(const String &_filepath, Codec **pCodec, const CodecIn
 		{
 			codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 		}
-
-        streams.emplace_back(stream);
     }
 
     if (!(fmt->flags & AVFMT_NOFILE))
 	{
-		ret = avio_open(&handle->pb, filepath, AVIO_FLAG_WRITE);
+		ret = avio_open(&output->pb, filepath, AVIO_FLAG_WRITE);
 		if (ret < 0)
 		{
 			lastError = FFmpegFormatErrorText("Could not open output file: ", ret);
@@ -996,21 +1029,21 @@ CodecError FFFormat::Open(const String &_filepath, Codec **pCodec, const CodecIn
 		}
 	}
 
-    ret = avformat_write_header(handle, NULL);
+    ret = avformat_write_header(output, NULL);
     if (ret < 0)
 	{
-		if (handle->pb)
+		if (output->pb)
 		{
-			avio_closep(&handle->pb);
+			avio_closep(&output->pb);
 		}
-		avformat_free_context(handle);
-		handle = nullptr;
 
 		lastError = FFmpegFormatErrorText("Error occurred when opening output file for writing header: ", ret);
 		CLOG_ERROR("Error occurred when opening output file for writing header: {}", AVERR_STR(ret));
 		return CodecError::ExternalFailed;
 	}
 
+	handle = pending.release();
+	streams.assign(handle->streams, handle->streams + numCodec);
     return CodecError::Success;
 }
 
