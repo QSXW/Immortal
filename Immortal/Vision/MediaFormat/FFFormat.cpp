@@ -253,9 +253,6 @@ static void SetDefaultInputOpenOptions(AVDictionary **options)
 	av_dict_set(options, "probesize", "67108864", 0);
 	av_dict_set(options, "analyzeduration", "10000000", 0);
 
-
-
-
 	av_dict_set(options, "usetoc", "0", 0);
 }
 
@@ -547,6 +544,16 @@ static FFFormat::MetadataSection BuildStreamMetadataSection(const AVFormatContex
 		const AVRational sampleAspectRatio = ResolveSampleAspectRatio(handle, stream);
 		AddMetadataProperty(section, "Resolution", std::to_string(codecpar->width) + "x" + std::to_string(codecpar->height));
 		AddMetadataProperty(section, "Pixel Format", av_get_pix_fmt_name(static_cast<AVPixelFormat>(codecpar->format)));
+		const auto *pixels = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(codecpar->format));
+		const int depth = codecpar->bits_per_raw_sample > 0 ? codecpar->bits_per_raw_sample :
+			pixels && pixels->nb_components ? pixels->comp[0].depth : 0;
+		if (depth > 0) AddMetadataProperty(section, "Bit Depth", std::to_string(depth) + " bit");
+		if (pixels && pixels->nb_components >= 3 && !(pixels->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_BAYER)))
+		{
+			const int samples = 4 >> pixels->log2_chroma_w;
+			AddMetadataProperty(section, "Chroma Subsampling",
+				"4:" + std::to_string(samples) + ":" + std::to_string(pixels->log2_chroma_h ? 0 : samples));
+		}
 		AddMetadataProperty(section, "Sample Aspect Ratio", FormatRational(sampleAspectRatio));
 		if (sampleAspectRatio.num > 0 && sampleAspectRatio.den > 0 && codecpar->height > 0)
 		{
@@ -1050,8 +1057,6 @@ void FFFormat::CacheIndexedVideoFrames()
         !(handle->pb->seekable & AVIO_SEEKABLE_NORMAL) || index < 0 ||
         !strstr(handle->iformat->name, "mov")) return;
     AVStream *stream = handle->streams[index];
-
-
     const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_DNXHD);
     if (stream->codecpar->codec_id != AV_CODEC_ID_DNXHD ||
         !codec || !(codec->capabilities & AV_CODEC_CAP_SLICE_THREADS) ||
@@ -1079,7 +1084,6 @@ bool FFFormat::ResolveIndexedVideoFrame(int64_t pts, Rational timebase, int64_t 
 {
     if (indexedVideoTimestamps.empty() || timebase.numerator <= 0 || timebase.denominator <= 0)
         return false;
-
     const long double target = (long double)pts * timebase.numerator * indexedVideoTimebase.denominator /
         ((long double)timebase.denominator * indexedVideoTimebase.numerator);
     auto it = std::upper_bound(indexedVideoTimestamps.begin(), indexedVideoTimestamps.end(), target);
@@ -1250,7 +1254,12 @@ CodecError FFFormat::GetStreamInfo(MediaType type, CodecInfo &streamInfo)
 		.displayOrientation = {}
 	};
 
-
+    if (type == MediaType::Video && (streamInfo.framerate.numerator <= 0 || streamInfo.framerate.denominator <= 0))
+    {
+        const AVRational rate = av_guess_frame_rate(handle, stream, nullptr);
+        if (rate.num > 0 && rate.den > 0)
+            streamInfo.framerate = { rate.num, rate.den };
+    }
 
     if (type == MediaType::Video)
     {
