@@ -107,6 +107,12 @@ public:
         zoomLevelTarget = std::max(next, 0.00001f);
     }
 
+    void SetZoomLevelImmediate(float value)
+    {
+        SetZoomLevel(value);
+        zoomLevel = zoomLevelTarget;
+    }
+
 public:
     virtual void SetViewportSize(Vector2 size) override;
 
