@@ -32,6 +32,10 @@ static BaseProperty *AllocateSideData(PropertyType type)
 		size = sizeof(DolbyVisionMetadataProperty);
 		break;
 
+    case PropertyType::Palette:
+        size = sizeof(PaletteProperty);
+        break;
+
     default:
 	    return nullptr;
     }

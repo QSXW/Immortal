@@ -1,6 +1,7 @@
 #include "Image.h"
 #include "Codec.h"
 #include "Image/ImageCodec.h"
+#include "Image/PngReader.h"
 #include "FileSystem/FileSystem.h"
 #include "Vision/MediaFormat/FFFormat.h"
 #include "Vision/Video/FFCodec.h"
@@ -107,11 +108,11 @@ Codec *SelectSuitableCodec(const std::string &path, bool decoder, const ImageEnc
 		return new FFMjpegCodec;
 
     case FileFormat::PNG:
+        if (decoder && PngReader::Available())
+            return new PngReader;
 #if HAVE_PNG
 		return new PNGCodec{info};
 #elif HAVE_FFMPEG
-
-
         if (!decoder)
         {
             return new FFPngCodec;
@@ -200,6 +201,12 @@ Codec *SelectSuitableCodec(const std::string &path, bool decoder, const ImageEnc
 
 Picture Read(const String &path)
 {
+    if (PngReader::Available() && FileSystem::IsFormat<FileFormat::PNG>(path))
+    {
+        Stream stream{path, Stream::Mode::Read};
+        PngReader reader;
+        return reader.Read(stream) == CodecError::Success ? reader.GetPicture() : Picture{};
+    }
     Vision::CodedFrame codedFrame{ FileSystem::ReadBinary(path) };
     if (!codedFrame.GetData())
     {

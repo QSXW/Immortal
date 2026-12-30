@@ -77,11 +77,20 @@ enum class PropertyType
 	ContentLightLevel,
 	MasteringDisplayMetadata,
 	DolbyVisionMetadata,
+	Palette,
 };
 
 struct BaseProperty
 {
 	PropertyType type;
+};
+
+struct PaletteProperty : public BaseProperty
+{
+    static constexpr PropertyType Type = PropertyType::Palette;
+    uint32_t bitDepth;
+    uint32_t count;
+    uint32_t rgba[256];
 };
 
 struct DisplayOrientation : public BaseProperty
@@ -195,6 +204,7 @@ DEFINE_PROPERTY_GETTER(ICCProfileProperty, ICCProfile)
 DEFINE_PROPERTY_GETTER(ContentLightLevelProperty, ContentLightLevel)
 DEFINE_PROPERTY_GETTER(MasteringDisplayMetadataProperty, MasteringDisplayMetadata)
 DEFINE_PROPERTY_GETTER(DolbyVisionMetadataProperty, DolbyVisionMetadata)
+DEFINE_PROPERTY_GETTER(PaletteProperty, Palette)
 
 struct TrackInfo
 {

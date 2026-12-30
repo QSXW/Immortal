@@ -93,6 +93,8 @@ set(IMAGE_CODEC_FILES
     OpenCVCodec.h
     PNG.cpp
     PNG.h
+    PngReader.cpp
+    PngReader.h
     TurboJpegCodec.cpp
     TurboJpegCodec.h
     Webp.cpp
@@ -168,6 +170,26 @@ set(VISION_FILES
     $<$<C_COMPILER_ID:MSVC>:${D3D12_VIDEO_FILES}>)
 
 add_library(${PROJECT_NAME} STATIC ${VISION_FILES})
+
+if(TARGET ZLIB::ZLIB)
+    set(SPNG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../3rdparty/libspng")
+    add_library(ImmortalPng STATIC "${SPNG_DIR}/spng.c")
+    set_target_properties(ImmortalPng PROPERTIES UNITY_BUILD OFF
+        DISABLE_PRECOMPILE_HEADERS ON POSITION_INDEPENDENT_CODE ON)
+    target_compile_definitions(ImmortalPng PRIVATE SPNG_STATIC _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(ImmortalPng PRIVATE ZLIB::ZLIB)
+    set_source_files_properties(Image/PngReader.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${SPNG_DIR}" COMPILE_DEFINITIONS "IMMORTAL_USE_SPNG=1;SPNG_STATIC")
+    find_package(unofficial-isal CONFIG QUIET)
+    if(TARGET unofficial::isal::isal)
+        target_sources(ImmortalPng PRIVATE Image/PngBlocks.cpp Image/PngBlocks.h)
+        target_include_directories(ImmortalPng PRIVATE "${SPNG_DIR}")
+        target_compile_definitions(ImmortalPng PRIVATE SPNG_MONTAGE_BLOCKS)
+        target_link_libraries(ImmortalPng PRIVATE unofficial::isal::isal)
+        set_property(SOURCE Image/PngReader.cpp APPEND PROPERTY COMPILE_DEFINITIONS SPNG_MONTAGE_BLOCKS)
+    endif()
+    target_link_libraries(${PROJECT_NAME} PRIVATE ImmortalPng)
+endif()
 
 add_library(ImmortalScaleSIMD STATIC Processing/ScaleSimd.cpp Processing/ScaleSimd.h)
 set_target_properties(ImmortalScaleSIMD PROPERTIES UNITY_BUILD OFF
