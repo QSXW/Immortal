@@ -39,6 +39,7 @@ struct ImGui_ImplImmortal_Data
     Queue                  *queue;
     URef<Sampler>           fontSampler;
     URef<GraphicsPipeline>  pipeline;
+    URef<GraphicsPipeline>  hdrPipeline;
     Ref<Texture>            fontTexture;
     URef<DescriptorSet>     descriptorSet;
     uint32_t                swapchainBufferCount;
@@ -566,7 +567,8 @@ float msdfScreenRange(float2 uv, float pixelRange, out float2 quarterPixel)
     }
 #endif
 
-    if (!bd->pipeline)
+    const bool hdr = bd->swapchain && bd->swapchain->IsHDR();
+    if (!bd->pipeline || (hdr && !bd->hdrPipeline))
     {
         URef<Shader> vsShader;
         URef<Shader> psShader;
@@ -606,14 +608,14 @@ float msdfScreenRange(float2 uv, float pixelRange, out float2 quarterPixel)
 #endif
         };
 
-        bd->pipeline = bd->device->CreateGraphicsPipeline();
-        bd->pipeline->Enable(Pipeline::Blend);
-        bd->pipeline->Disable(Pipeline::Depth);
-		//bd->pipeline->Enable(Pipeline::MSAA4X);
-        bd->pipeline->Construct(shaders, 2,
-			inputElementDescription,
-            { Format::BGRA8 } /* render target color attachments */
-        );
+        auto create = [&](URef<GraphicsPipeline> &pipeline, Format format) {
+            pipeline = bd->device->CreateGraphicsPipeline();
+            pipeline->Enable(Pipeline::Blend);
+            pipeline->Disable(Pipeline::Depth);
+            pipeline->Construct(shaders, 2, inputElementDescription, { format });
+        };
+        if (!bd->pipeline) create(bd->pipeline, Format::BGRA8);
+        if (hdr && !bd->hdrPipeline) create(bd->hdrPipeline, Format::R16G16B16A16_SFLOAT);
     }
 }
 
@@ -760,6 +762,7 @@ IMGUI_IMPL_API void ImGui_ImplImmortal_Shutdown()
     bd->fontSampler.Reset();
     bd->fontTexture.Reset();
     bd->pipeline.Reset();
+    bd->hdrPipeline.Reset();
 
     for (ImTextureData *tex : ImGui::GetPlatformIO().Textures)
 	{
@@ -787,7 +790,7 @@ IMGUI_IMPL_API void ImGui_ImplImmortal_NewFrame()
     ImGui_ImplImmortal_Data *bd = ImGui_ImplImmortal_GetBackendData();
     IM_ASSERT(bd != nullptr && "Did you call ImGui_ImplImmorta_Init()?");
 
-    if (!bd->fontSampler)
+    if (!bd->fontSampler || (bd->swapchain && bd->swapchain->IsHDR() && !bd->hdrPipeline))
     {
         ImGui_ImplImmortal_CreateDeviceObjects();
     }
@@ -875,7 +878,10 @@ IMGUI_IMPL_API void ImGui_ImplImmortal_RenderDrawData(ImDrawData *drawData, Comm
         fr->indexBuffer->Unmap();
     }
 
-    commandBuffer->SetPipeline(bd->pipeline);
+    const bool hdr = drawData->OwnerViewport == ImGui::GetMainViewport() &&
+        bd->swapchain && bd->swapchain->IsHDR();
+    GraphicsPipeline *drawPipeline = hdr ? bd->hdrPipeline.Get() : bd->pipeline.Get();
+    commandBuffer->SetPipeline(drawPipeline);
 
     Buffer *vertexBuffers[] = { fr->vertexBuffer };
     commandBuffer->SetVertexBuffers(0, 1, vertexBuffers, sizeof(ImDrawVert));
@@ -985,7 +991,7 @@ IMGUI_IMPL_API void ImGui_ImplImmortal_RenderDrawData(ImDrawData *drawData, Comm
                     {
                         if (fr->descriptorSets.find(texture) == fr->descriptorSets.end())
                         {
-                            descriptorSet = fr->AllocateDescriptorSet(bd->device, bd->pipeline, texture);
+                            descriptorSet = fr->AllocateDescriptorSet(bd->device, drawPipeline, texture);
                             descriptorSet->Set(0, texture);
                             descriptorSet->Set(1, bd->fontSampler);
                         }

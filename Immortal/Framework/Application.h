@@ -50,7 +50,6 @@ public:
 
     virtual void Close();
 
-
     void SetCloseRequestHandler(std::function<bool()> handler) { closeRequestHandler = std::move(handler); }
 
     void OnEvent(Event &e);
@@ -73,9 +72,7 @@ public:
 
     uint32_t GetRenderHeight() const { return headless ? headlessHeight : window->GetHeight(); }
 
-
     void RequestFrameCapture(const std::filesystem::path &path);
-
 
     bool IsFrameCapturePending() const { return !frameCapturePath.empty(); }
 
@@ -139,6 +136,8 @@ public:
 
 	/** Display-only correction; does not alter media processing or export. */
 	void SetHDRCalibration(HDRDisplayCalibration value);
+
+	const HDRDisplayCalibration &GetHDRCalibration() const { return hdrCalibration; }
 
 	void SetHDRCalibrationPreview(const HDRCalibrationPreview &value)
 	{

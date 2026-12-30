@@ -20,7 +20,7 @@ PushConstant push_constant;
 
 float3 SRGBToLinear(float3 value)
 {
-	value = max(value, 0.0f);
+	value = abs(value);
 	float3 low = value / 12.92f;
 	float3 high = pow((value + 0.055f) / 1.055f, 2.4f);
 	return lerp(low, high, step(0.04045f, value));
@@ -37,7 +37,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	float4 color = Src.SampleLevel(S, uv, 0);
 	if (push_constant.hdrOutput != 0)
 	{
-		color.rgb = pow(SRGBToLinear(color.rgb), push_constant.gamma) * push_constant.sdrWhiteScale;
+		color.rgb = sign(color.rgb) * pow(SRGBToLinear(color.rgb), push_constant.gamma) * push_constant.sdrWhiteScale;
 
 		float4 bounds = push_constant.calibrationBounds;
 		float4 clip = push_constant.calibrationClip;

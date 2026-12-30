@@ -66,8 +66,6 @@ Application::Application(
 
     Async::Init(1);
 
-
-
 	window = Window::CreateInstance(title, headless ? 64u : width, headless ? 64u : height,
 		graphicsBackendAPI == BackendAPI::OpenGL ? WindowType::GLFW : WindowType::None,
 		headless ? false : borderlessWindow, headless);
@@ -107,8 +105,6 @@ Application::Application(
 	gui->OnAttach();
 	if (headless)
 	{
-
-
 		auto &io = ImGui::GetIO();
 		io.ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
 		io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
@@ -150,8 +146,6 @@ Application::~Application()
 	gui.Reset();
 
 	logShutdownStage("Releasing UI presentation and graphics resources");
-
-
 	uiPresentScale.Reset();
 	uiInternalMsaaRT.Reset();
 	uiInternalColorRT.Reset();
@@ -235,8 +229,6 @@ void Application::WriteFrameCapture(Buffer *buffer, uint32_t width, uint32_t hei
 			destination[x * 4u + 0u] = source[x * 4u + (format == Format::BGRA8 ? 2u : 0u)];
 			destination[x * 4u + 1u] = source[x * 4u + 1u];
 			destination[x * 4u + 2u] = source[x * 4u + (format == Format::BGRA8 ? 0u : 2u)];
-
-
 			destination[x * 4u + 3u] = 255u;
 		}
 	}
@@ -355,7 +347,7 @@ void Application::RebuildUiCompositeTargets(uint32_t swapWidth, uint32_t swapHei
 {
 	const uint32_t iw = std::max(1u, (uint32_t)std::lroundf((float)swapWidth * uiRenderScale));
 	const uint32_t ih = std::max(1u, (uint32_t)std::lroundf((float)swapHeight * uiRenderScale));
-	Format format = Format::BGRA8;
+	Format format = swapchain->IsHDR() ? Format::R16G16B16A16_SFLOAT : Format::BGRA8;
 
 	if (sampleCount > 1)
 	{
@@ -369,8 +361,7 @@ void Application::RebuildUiCompositeTargets(uint32_t swapWidth, uint32_t swapHei
 
 	highResolutionRenderTarget = (sampleCount > 1) ? uiInternalMsaaRT : uiInternalColorRT;
 
-	const Format presentFormat = swapchain->IsHDR() ? Format::R16G16B16A16_SFLOAT : Format::BGRA8;
-	uiPresentScale.EnsureScratch(device, presentFormat, swapWidth, swapHeight);
+	uiPresentScale.EnsureScratch(device, format, swapWidth, swapHeight);
 }
 
 void Application::RefreshUiCompositeTargets()
@@ -545,8 +536,6 @@ void Application::OnRender()
 	}
 	catch (...)
 	{
-
-
 		Graphics::Execute<AsyncTask>(AsyncTaskType::EndRecording);
 		Graphics::Execute<AsyncTask>(AsyncTaskType::Submiting);
 		rendering = false;
@@ -600,8 +589,6 @@ void Application::OnRender()
 			{
 				throw RuntimeException("Frame capture requires an 8-bit SDR render target");
 			}
-
-
 			captureRowPitch = (size_t(swapColor->GetWidth()) * 4u + 255u) & ~size_t(255u);
 			captureBuffer = device->CreateBuffer(BufferType::TransferDestination,
 				captureRowPitch * swapColor->GetHeight(), MemoryType::Host);
@@ -657,8 +644,6 @@ void Application::Run()
     {
 		if (headless)
 		{
-
-
 			std::this_thread::sleep_until(nextHeadlessFrame);
 		}
 		const auto previousRenderSlot = syncPoint;
@@ -666,8 +651,6 @@ void Application::Run()
 		window->ProcessEvents();
 		if (headless && syncPoint != previousRenderSlot)
 		{
-
-
 			nextHeadlessFrame = std::max(nextHeadlessFrame + headlessFramePeriod, FrameClock::now());
 		}
     }
