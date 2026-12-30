@@ -46,6 +46,9 @@ public:
 
 	WMenu *Sub(MenuItem &&item);
 
+	// Draw a translated, checkable option inside a Sub() callback.
+	static bool DrawChoice(const char *label, bool checked, bool enabled = true);
+
 protected:
 	std::list<MenuItem> items;
 	

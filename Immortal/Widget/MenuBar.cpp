@@ -1,4 +1,5 @@
 #include "MenuBar.h"
+#include "MenuPopupStyle.h"
 
 #include "Framework/Application.h"
 
@@ -17,10 +18,7 @@ namespace Immortal
 
 namespace
 {
-constexpr float kMenuPopupRounding = 8.f;
-constexpr float kMenuPopupBorderSize = 1.f;
 constexpr float kMenuBarShadowSize = 0.f;
-constexpr float kMenuPopupShadowSize = 8.f;
 constexpr float kMenuItemFrameRounding = 5.f;
 constexpr float kMenuFontSize = 16.f;
 constexpr float kMenuFramePaddingX = 10.f;
@@ -32,18 +30,13 @@ constexpr float kMenuShortcutGap = 36.f;
 constexpr float kMenuMinItemWidth = 220.f;
 constexpr float kMenuMaxItemWidth = 320.f;
 constexpr ImU32 kMenuSepCol = IM_COL32(255, 255, 255, 18);
-constexpr ImU32 kMenuBottomBorderCol = IM_COL32(255, 255, 255, 14);
-constexpr ImU32 kMenuPopupShadowStartCol = IM_COL32(0, 0, 0, 58);
-constexpr ImU32 kMenuPopupShadowEndCol = IM_COL32(0, 0, 0, 0);
 constexpr ImU32 kMenuShortcutTextCol = IM_COL32(174, 178, 186, 255);
 constexpr float kRightSideChipRounding = 6.0f;
-constexpr ImU32 kRightSideChipBgCol = IM_COL32(255, 255, 255, 9);
-constexpr ImU32 kRightSideChipBorderCol = IM_COL32(255, 255, 255, 15);
 constexpr ImU32 kRightSideChipTextCol = IM_COL32(166, 171, 181, 235);
 
 static float RightSideChipHeight(float rowHeight)
 {
-	return std::min(24.0f, rowHeight - 6.0f);
+	return std::min(UiScaled(26.f), rowHeight - UiScaled(4.f));
 }
 
 static ImU32 MultiplyAlpha(ImU32 color, float alpha)
@@ -51,6 +44,70 @@ static ImU32 MultiplyAlpha(ImU32 color, float alpha)
 	ImVec4 value = ImGui::ColorConvertU32ToFloat4(color);
 	value.w *= std::clamp(alpha, 0.0f, 1.0f);
 	return ImGui::ColorConvertFloat4ToU32(value);
+}
+
+static float MenuRowHeight()
+{
+	return std::max(UiScaled(kMenuItemHeight), ImGui::GetTextLineHeight());
+}
+
+static void DrawMenuLabel(ImDrawList *draw, const ImRect &row, const char *label, ImU32 color, float trailingWidth)
+{
+	const float pad = UiScaled(kMenuItemTextPadding);
+	const float y = std::round(row.GetCenter().y - ImGui::GetTextLineHeight() * 0.5f);
+	draw->PushClipRect({ row.Min.x + pad, row.Min.y }, { row.Max.x - pad - trailingWidth, row.Max.y }, true);
+	draw->AddText({ row.Min.x + pad, y }, color, label);
+	draw->PopClipRect();
+}
+
+static void DrawMenuMark(ImDrawList *draw, const ImRect &row, ImU32 color, bool chevron)
+{
+	const ImVec2 center{ row.Max.x - UiScaled(kMenuItemTextPadding + 6.f), row.GetCenter().y };
+	if (chevron)
+	{
+		draw->PathLineTo(center + UiScaled({ -2.f, -4.f }));
+		draw->PathLineTo(center + UiScaled({  2.f,  0.f }));
+		draw->PathLineTo(center + UiScaled({ -2.f,  4.f }));
+	}
+	else
+	{
+		draw->PathLineTo(center + UiScaled({ -5.f,  0.f }));
+		draw->PathLineTo(center + UiScaled({ -1.5f, 3.5f }));
+		draw->PathLineTo(center + UiScaled({  5.f, -3.5f }));
+	}
+	draw->PathStroke(color, 0, UiScaled(1.3f));
+}
+
+template <class DrawContents>
+static bool DrawSubmenu(const char *label, float width, bool enabled, DrawContents drawContents)
+{
+	// Reserve a full row. BeginMenu's hit box extends by half the item spacing
+	// above and below the font, so retain its hover, keyboard and popup handling.
+	const float height = MenuRowHeight();
+	ImGui::Dummy({ width, height });
+	const ImRect row{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+	const float extra = height - ImGui::GetTextLineHeight();
+	CursorStack cursor{ row.Min + ImVec2{ 0.f, std::floor(extra * 0.5f) } };
+	auto *draw = ImGui::GetWindowDrawList();
+	const ImU32 color = ImGui::GetColorU32(ImGuiCol_Text, enabled ? 1.f : ImGui::GetStyle().DisabledAlpha);
+	bool open;
+	{
+		StyleVarStack<ImVec2> spacing{ { ImGuiStyleVar_ItemSpacing, { 0.f, extra } } };
+		StyleColorStack<ImU32> colors{
+			{ ImGuiCol_Text, IM_COL32(0, 0, 0, 0) },
+			{ ImGuiCol_Header, ImGui::GetColorU32(ImGuiCol_HeaderHovered) },
+		};
+		open = ImGui::BeginMenu(label, enabled);
+	}
+	if (open)
+	{
+		drawContents();
+		ImGui::EndMenu();
+	}
+
+	DrawMenuLabel(draw, row, label, color, UiScaled(24.f));
+	DrawMenuMark(draw, row, color, true);
+	return open;
 }
 
 static const WMenuBar *ResolveParentMenuBar(const WMenu *menu)
@@ -145,7 +202,7 @@ static void DrawMenuBarPerformanceStatus(
 
 	const ImVec2 textSize = ImGui::CalcTextSize(statusText);
 	const float chipHeight = RightSideChipHeight(reservedRegion.GetHeight());
-	const float chipWidth = textSize.x + 34.0f;
+	const float chipWidth = textSize.x + UiScaled(24.f);
 	const float chipLeft = rightEdge - chipWidth;
 	if (chipHeight <= 0.0f || chipLeft < leftLimit)
 	{
@@ -154,66 +211,78 @@ static void DrawMenuBarPerformanceStatus(
 
 	const float chipTop = reservedRegion.Min.y + (reservedRegion.GetHeight() - chipHeight) * 0.5f;
 	const ImRect chipRect{ ImVec2{ chipLeft, chipTop }, ImVec2{ rightEdge, chipTop + chipHeight } };
-	drawList->AddRectFilled(chipRect.Min, chipRect.Max, kRightSideChipBgCol, kRightSideChipRounding);
-	drawList->AddRect(chipRect.Min, chipRect.Max, kRightSideChipBorderCol, kRightSideChipRounding, 0, 1.0f);
-	const ImVec2 dotCenter{ chipRect.Min.x + 12.0f, chipRect.GetCenter().y };
-	drawList->AddCircleFilled(dotCenter, 2.5f, accentColor, 12);
+	const ImVec2 dotCenter{ chipRect.Min.x + UiScaled(4.f), chipRect.GetCenter().y };
+	drawList->AddCircleFilled(dotCenter, UiScaled(2.f), accentColor, 12);
 	drawList->AddText(
-		ImVec2{ chipRect.Min.x + 20.0f, chipRect.Min.y + (chipHeight - textSize.y) * 0.5f },
+		ImVec2{ chipRect.Min.x + UiScaled(12.f), chipRect.Min.y + (chipHeight - textSize.y) * 0.5f },
 		kRightSideChipTextCol,
 		statusText);
-	rightEdge = chipRect.Min.x - 8.0f;
+	rightEdge = chipRect.Min.x - UiScaled(8.f);
 }
 
 #ifdef _WIN32
-static void DrawCaptionChromeMin(const ImVec2 &mn, const ImVec2 &mx, ImU32 col, float glyphScale = 1.f)
-{
-	ImDrawList *dl = ImGui::GetWindowDrawList();
-	const float cx = (mn.x + mx.x) * 0.5f;
-	const float cy = (mn.y + mx.y) * 0.5f;
-	const float half = 6.f * glyphScale;
-	dl->AddLine(ImVec2(cx - half, cy), ImVec2(cx + half, cy), col, 1.35f);
-}
+enum class CaptionGlyph { Minimize, Maximize, Restore, Close };
 
-static void DrawCaptionChromeMax(const ImVec2 &mn, const ImVec2 &mx, ImU32 col, float glyphScale = 1.f)
+static bool CaptionButton(const char *id, CaptionGlyph glyph, const ImVec2 &size, bool focused)
 {
-	ImDrawList *dl = ImGui::GetWindowDrawList();
-	const float cx = (mn.x + mx.x) * 0.5f;
-	const float cy = (mn.y + mx.y) * 0.5f;
-	const float bw = mx.x - mn.x;
-	const float bh = mx.y - mn.y;
-	const float unit = bw < bh ? bw : bh;
-	const float s = (unit - 14.f) * glyphScale;
-	const float half = s * 0.5f;
-	if (half <= 0.f)
-		return;
-	dl->AddRect(ImVec2(cx - half, cy - half), ImVec2(cx + half, cy + half), col, 0.f, 0, 1.35f);
-}
+	const bool clicked = ImGui::InvisibleButton(id, size);
+	const bool hovered = ImGui::IsItemHovered();
+	const bool pressed = ImGui::IsItemActive() && hovered;
+	const ImRect rect{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+	auto *draw = ImGui::GetWindowDrawList();
+	if (hovered)
+	{
+		const ImU32 background = glyph == CaptionGlyph::Close
+			? (pressed ? IM_COL32(171, 38, 24, 255) : IM_COL32(196, 43, 28, 255))
+			: IM_COL32(255, 255, 255, pressed ? 15 : 24);
+		draw->AddRectFilled(rect.Min, rect.Max, background);
+	}
+	const ImU32 ink = IM_COL32(255, 255, 255, pressed ? 170 : hovered ? 255 : focused ? 230 : 125);
 
-static void DrawCaptionChromeRestore(const ImVec2 &mn, const ImVec2 &mx, ImU32 col, float glyphScale = 1.f)
-{
-	ImDrawList *dl = ImGui::GetWindowDrawList();
-	const float cx = (mn.x + mx.x) * 0.5f;
-	const float cy = (mn.y + mx.y) * 0.5f;
-	const float bw = mx.x - mn.x;
-	const float bh = mx.y - mn.y;
-	const float unit = bw < bh ? bw : bh;
-	const float s = unit * 0.34f * glyphScale;
-	const float half = s * 0.5f;
-	/** 对角偏移较小，两正方形在图标中心区域交叉重叠（类 Win 还原样式） */
-	const float d = s * 0.20f;
-	dl->AddRect(ImVec2(cx - d - half, cy - d - half), ImVec2(cx - d + half, cy - d + half), col, 0.f, 0, 1.35f);
-	dl->AddRect(ImVec2(cx + d - half, cy + d - half), ImVec2(cx + d + half, cy + d + half), col, 0.f, 0, 1.35f);
-}
-
-static void DrawCaptionChromeClose(const ImVec2 &mn, const ImVec2 &mx, ImU32 col, float glyphScale = 1.f)
-{
-	ImDrawList *dl = ImGui::GetWindowDrawList();
-	const float cx = (mn.x + mx.x) * 0.5f;
-	const float cy = (mn.y + mx.y) * 0.5f;
-	const float half = 5.f * glyphScale;
-	dl->AddLine(ImVec2(cx - half, cy - half), ImVec2(cx + half, cy + half), col, 1.35f);
-	dl->AddLine(ImVec2(cx + half, cy - half), ImVec2(cx - half, cy + half), col, 1.35f);
+	// Size the artwork independently of the hit target. Snap its outer edges
+	// in framebuffer pixels so that even a one-pixel hairline stays crisp.
+	const float density = std::max(1.f, ImGui::GetIO().DisplayFramebufferScale.x);
+	const auto pixels = [density](float x) { return std::round(x * density) / density; };
+	const float side = pixels(UiScaled(10.f));
+	const float stroke = pixels(UiScaled(1.f));
+	const auto center = rect.GetCenter();
+	const ImVec2 lo{ pixels(center.x - side * 0.5f), pixels(center.y - side * 0.5f) };
+	const ImVec2 hi = lo + ImVec2{ side, side };
+	const float half = stroke * 0.5f;
+	if (glyph == CaptionGlyph::Minimize)
+	{
+		const float top = pixels(center.y - half);
+		draw->AddRectFilled({ lo.x, top }, { hi.x, top + stroke }, ink);
+	}
+	else if (glyph == CaptionGlyph::Close)
+	{
+		draw->PathLineTo(lo);
+		draw->PathLineTo(hi);
+		draw->PathStroke(ink, 0, stroke);
+		draw->PathLineTo({ hi.x, lo.y });
+		draw->PathLineTo({ lo.x, hi.y });
+		draw->PathStroke(ink, 0, stroke);
+	}
+	else
+	{
+		const float offset = glyph == CaptionGlyph::Restore ? pixels(UiScaled(2.f)) : 0.f;
+		const float radius = UiScaled(1.4f);
+		const ImVec2 a = lo + ImVec2{ half, half };
+		const ImVec2 b = hi - ImVec2{ half, half };
+		if (offset > 0.f)
+		{
+			// Only the exposed top and right of the back window are visible.
+			draw->PathLineTo({ a.x + offset, a.y + offset });
+			draw->PathArcToFast({ a.x + offset + radius, a.y + radius }, radius, 6, 9);
+			draw->PathArcToFast({ b.x - radius, a.y + radius }, radius, 9, 12);
+			draw->PathArcToFast({ b.x - radius, b.y - offset - radius }, radius, 0, 3);
+			draw->PathLineTo({ b.x - offset, b.y - offset });
+			draw->PathStroke(ink, 0, stroke);
+		}
+		draw->PathRect({ a.x, a.y + offset }, { b.x - offset, b.y }, radius);
+		draw->PathStroke(ink, ImDrawFlags_Closed, stroke);
+	}
+	return clicked;
 }
 #endif
 }
@@ -222,6 +291,26 @@ WMenu::WMenu(Widget *parent) :
     Widget{parent}
 {
 
+}
+
+bool WMenu::DrawChoice(const char *label, bool checked, bool enabled)
+{
+	const float trailing = UiScaled(24.f);
+	const float width = std::max(UiScaled(168.f),
+		ImGui::CalcTextSize(label).x + UiScaled(2.f * kMenuItemTextPadding) + trailing);
+	ImGui::PushID(label);
+	ImGui::BeginDisabled(!enabled);
+	const bool pressed = ImGui::Selectable("##choice", false, ImGuiSelectableFlags_SpanAvailWidth,
+		{ width, MenuRowHeight() });
+	const ImRect row{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+	auto *draw = ImGui::GetWindowDrawList();
+	const ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+	DrawMenuLabel(draw, row, label, color, trailing);
+	if (checked)
+		DrawMenuMark(draw, row, color, false);
+	ImGui::EndDisabled();
+	ImGui::PopID();
+	return pressed && enabled;
 }
 
 bool WMenu::Draw()
@@ -233,7 +322,6 @@ bool WMenu::Draw()
 		: (menuBar ? menuBar->HoveredColor() : IM_COL32(255, 255, 255, 16));
 	const ImU32 pressedColor = menuBar ? menuBar->PressedColor() : IM_COL32(74, 115, 168, 150);
 	const ImU32 accentColor = menuBar ? menuBar->AccentColor() : IM_COL32(96, 165, 250, 255);
-	const ImU32 borderColor = menuBar ? menuBar->PopupBorderColor() : IM_COL32(255, 255, 255, 24);
 
 	float widestLabel = 0.0f;
 	float widestShortcut = 0.0f;
@@ -247,34 +335,110 @@ bool WMenu::Draw()
 			widestShortcut = std::max(widestShortcut, ImGui::CalcTextSize(item.tips.c_str()).x);
 		}
 	}
-	const float shortcutWidth = hasShortcut ? kMenuShortcutGap + widestShortcut : 0.0f;
+	const float shortcutWidth = hasShortcut ? UiScaled(kMenuShortcutGap) + widestShortcut : 0.0f;
 	const float menuItemWidth = std::clamp(
-		kMenuItemTextPadding * 2.0f + widestLabel + shortcutWidth,
-		kMenuMinItemWidth,
-		kMenuMaxItemWidth);
+		UiScaled(kMenuItemTextPadding * 2.f) + widestLabel + std::max(shortcutWidth, UiScaled(24.f)),
+		UiScaled(kMenuMinItemWidth),
+		UiScaled(kMenuMaxItemWidth));
 
-	const float popupOpacity = 0.22f + 0.78f * factor;
-	ImVec4 popbgColor = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
-	popbgColor.w *= popupOpacity;
+	MenuPopupStyle popupStyle{ menuBar ? menuBar->PopupBorderColor() : 0 };
 	StyleColorStack<uint32_t> styleColor{
-	    { ImGuiCol_PopupBg, ImGui::ColorConvertFloat4ToU32(popbgColor) },
 	    { ImGuiCol_Text, textColor },
-	    { ImGuiCol_Border, MultiplyAlpha(borderColor, popupOpacity) },
-	    { ImGuiCol_Separator, MultiplyAlpha(kMenuSepCol, popupOpacity) },
-	    { ImGuiCol_WindowShadowStart, MultiplyAlpha(kMenuPopupShadowStartCol, popupOpacity) },
-	    { ImGuiCol_WindowShadowEnd, kMenuPopupShadowEndCol },
+	    { ImGuiCol_Separator, kMenuSepCol },
 	};
 
 	StyleVarStack<float> popupMetrics{
-	    { ImGuiStyleVar_PopupRounding, kMenuPopupRounding },
-	    { ImGuiStyleVar_PopupBorderSize, kMenuPopupBorderSize },
-	    { ImGuiStyleVar_WindowShadowSize, kMenuPopupShadowSize },
-	    { ImGuiStyleVar_FrameRounding, kMenuItemFrameRounding },
+	    { ImGuiStyleVar_FrameRounding, UiScaled(kMenuItemFrameRounding) },
 	};
 	StyleVarStack<ImVec2> popupPadding{
-	    { ImGuiStyleVar_WindowPadding, ImVec2{ kMenuPopupPadding, kMenuPopupPadding } },
+	    { ImGuiStyleVar_WindowPadding, UiScaled({ kMenuPopupPadding, kMenuPopupPadding }) },
 	};
 	FontSizeStack fontSize(kMenuFontSize);
+
+	auto drawItems = [&] {
+		StyleVarStack<ImVec2> contentSpacing{
+		    { ImGuiStyleVar_ItemSpacing, ImVec2{} },
+		};
+		StyleColorStack<uint32_t> itemColors{
+		    { ImGuiCol_Header, IM_COL32(0, 0, 0, 0) },
+		    { ImGuiCol_HeaderHovered, hoverColor },
+		    { ImGuiCol_HeaderActive, pressedColor },
+		    { ImGuiCol_Text, textColor },
+		    { ImGuiCol_TextDisabled, kMenuShortcutTextCol },
+		};
+
+		for (auto &item : items)
+		{
+			ImGui::PushID(&item);
+			if (item.name.empty())
+			{
+				ImGui::Dummy(ImVec2{ menuItemWidth, UiScaled(6.f) });
+				ImGui::Separator();
+				ImGui::Dummy(ImVec2{ menuItemWidth, UiScaled(6.f) });
+				ImGui::PopID();
+				continue;
+			}
+
+			const bool enabled = !item.isEnabled || item.isEnabled();
+			if (item.type == MenuItemType::Item)
+			{
+				ImGui::BeginDisabled(!enabled);
+				const bool selected = ImGui::Selectable(
+					"##menu_item",
+					false,
+					ImGuiSelectableFlags_None,
+					ImVec2{ menuItemWidth, MenuRowHeight() });
+				const ImRect rowRect{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+				const bool held = ImGui::IsItemActive() ||
+					(ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left));
+				ImDrawList *drawList = ImGui::GetWindowDrawList();
+				if (held)
+				{
+					drawList->AddRectFilled(
+						ImVec2{ rowRect.Min.x, rowRect.Min.y + UiScaled(7.f) },
+						ImVec2{ rowRect.Min.x + UiScaled(2.f), rowRect.Max.y - UiScaled(7.f) },
+						accentColor,
+						1.0f);
+				}
+
+				DrawMenuLabel(drawList, rowRect, item.name.c_str(), ImGui::GetColorU32(ImGuiCol_Text),
+					item.tips.empty() ? 0.f : widestShortcut + UiScaled(kMenuShortcutGap));
+
+				if (!item.tips.empty())
+				{
+					const ImVec2 shortcutSize = ImGui::CalcTextSize(item.tips.c_str());
+					drawList->AddText(
+						ImVec2{
+							rowRect.Max.x - UiScaled(kMenuItemTextPadding) - shortcutSize.x,
+							rowRect.Min.y + (rowRect.GetHeight() - shortcutSize.y) * 0.5f },
+						ImGui::GetColorU32(ImGuiCol_TextDisabled),
+						item.tips.c_str());
+				}
+
+				ImGui::EndDisabled();
+				if (selected && enabled && item.callback)
+				{
+					item.callback();
+				}
+			}
+			else
+			{
+				DrawSubmenu(item.name.c_str(), menuItemWidth, enabled, [&] {
+					if (item.callback)
+						item.callback();
+				});
+			}
+			ImGui::PopID();
+		}
+	};
+
+	// Menus moved into the narrow-window overflow are vertical rows too.
+	if (ImGui::GetCurrentWindow()->DC.LayoutType == ImGuiLayoutType_Vertical)
+	{
+		StyleVarStack<ImVec2> spacing{ { ImGuiStyleVar_ItemSpacing, ImVec2{} } };
+		open = DrawSubmenu(text.c_str(), UiScaled(152.f), true, drawItems);
+		return false;
+	}
 
 	ImDrawList *menuBarDrawList = ImGui::GetWindowDrawList();
 	const bool menuOpen = ImGui::BeginMenu(text.c_str());
@@ -287,103 +451,7 @@ bool WMenu::Draw()
 	{
 		t = std::min(1.0f, t + Time::DeltaTime * 9.0f);
 		factor = EaseOutCubic(t);
-		const float contentOpacity = 0.30f + 0.70f * factor;
-		// ImGui requires styles pushed after BeginMenu() to be popped before EndMenu().
-		{
-			StyleVarStack<float> contentMetrics{
-			    { ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * contentOpacity },
-			};
-			StyleVarStack<ImVec2> contentSpacing{
-			    { ImGuiStyleVar_ItemSpacing, ImVec2{ 0.0f, 2.0f } },
-			};
-			StyleColorStack<uint32_t> itemColors{
-			    { ImGuiCol_Header, IM_COL32(0, 0, 0, 0) },
-			    { ImGuiCol_HeaderHovered, hoverColor },
-			    { ImGuiCol_HeaderActive, pressedColor },
-			    { ImGuiCol_Text, textColor },
-			    { ImGuiCol_TextDisabled, kMenuShortcutTextCol },
-			};
-
-			for (auto &item : items)
-			{
-				ImGui::PushID(&item);
-				if (item.name.empty())
-				{
-					ImGui::Dummy(ImVec2{ menuItemWidth, 3.0f });
-					ImGui::Separator();
-					ImGui::Dummy(ImVec2{ menuItemWidth, 3.0f });
-					ImGui::PopID();
-					continue;
-				}
-
-				const bool enabled = !item.isEnabled || item.isEnabled();
-				if (item.type == MenuItemType::Item)
-				{
-					ImGui::BeginDisabled(!enabled);
-					const bool selected = ImGui::Selectable(
-						"##menu_item",
-						false,
-						ImGuiSelectableFlags_None,
-						ImVec2{ menuItemWidth, kMenuItemHeight });
-					const ImRect rowRect{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
-					const bool held = ImGui::IsItemActive() ||
-						(ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left));
-					ImDrawList *drawList = ImGui::GetWindowDrawList();
-					if (held)
-					{
-						drawList->AddRectFilled(
-							ImVec2{ rowRect.Min.x, rowRect.Min.y + 7.0f },
-							ImVec2{ rowRect.Min.x + 2.0f, rowRect.Max.y - 7.0f },
-							accentColor,
-							1.0f);
-					}
-
-					const ImVec2 labelSize = ImGui::CalcTextSize(item.name.c_str());
-					const float textY = rowRect.Min.y + (rowRect.GetHeight() - labelSize.y) * 0.5f;
-					const float labelRight = item.tips.empty()
-						? rowRect.Max.x - kMenuItemTextPadding
-						: rowRect.Max.x - kMenuItemTextPadding - widestShortcut - kMenuShortcutGap;
-					drawList->PushClipRect(
-						ImVec2{ rowRect.Min.x + kMenuItemTextPadding, rowRect.Min.y },
-						ImVec2{ labelRight, rowRect.Max.y },
-						true);
-					drawList->AddText(
-						ImVec2{ rowRect.Min.x + kMenuItemTextPadding, textY },
-						ImGui::GetColorU32(ImGuiCol_Text),
-						item.name.c_str());
-					drawList->PopClipRect();
-
-					if (!item.tips.empty())
-					{
-						const ImVec2 shortcutSize = ImGui::CalcTextSize(item.tips.c_str());
-						drawList->AddText(
-							ImVec2{
-								rowRect.Max.x - kMenuItemTextPadding - shortcutSize.x,
-								rowRect.Min.y + (rowRect.GetHeight() - shortcutSize.y) * 0.5f },
-							ImGui::GetColorU32(ImGuiCol_TextDisabled),
-							item.tips.c_str());
-					}
-
-					ImGui::EndDisabled();
-					if (selected && enabled && item.callback)
-					{
-						item.callback();
-					}
-				}
-				else
-				{
-					if (ImGui::BeginMenu(item.name.c_str(), enabled))
-					{
-						if (item.callback)
-						{
-							item.callback();
-						}
-						ImGui::EndMenu();
-					}
-				}
-				ImGui::PopID();
-			}
-		}
+		drawItems();
 		ImGui::EndMenu();
 	}
 	else
@@ -394,12 +462,12 @@ bool WMenu::Draw()
 
 	if (menuBarDrawList && (menuOpen || triggerPressed))
 	{
-		const float targetWidth = std::max(12.0f, triggerRect.GetWidth() - 16.0f);
+		const float targetWidth = std::max(UiScaled(12.f), triggerRect.GetWidth() - UiScaled(16.f));
 		const float progress = menuOpen ? std::max(0.35f, factor) : 0.35f;
 		const float indicatorWidth = targetWidth * progress;
 		const float centerX = triggerRect.GetCenter().x;
 		menuBarDrawList->AddRectFilled(
-			ImVec2{ centerX - indicatorWidth * 0.5f, triggerRect.Max.y - 2.0f },
+			ImVec2{ centerX - indicatorWidth * 0.5f, triggerRect.Max.y - UiScaled(2.f) },
 			ImVec2{ centerX + indicatorWidth * 0.5f, triggerRect.Max.y },
 			accentColor,
 			1.0f);
@@ -409,7 +477,7 @@ bool WMenu::Draw()
 				triggerRect.Min + ImVec2{ 1.0f, 1.0f },
 				triggerRect.Max - ImVec2{ 1.0f, 1.0f },
 				MultiplyAlpha(accentColor, 0.46f),
-				kMenuItemFrameRounding,
+				UiScaled(kMenuItemFrameRounding),
 				0,
 				1.0f);
 		}
@@ -445,9 +513,9 @@ bool WMenuBar::DrawRightSideButton(const char *label, float &rightEdge, float ro
 {
 	const ImVec2 cursor = ImGui::GetCursorPos();
 	const ImVec2 textSize = ImGui::CalcTextSize(label);
-	constexpr float gap = 8.0f;
+	const float gap = UiScaled(8.f);
 	const float height = RightSideChipHeight(rowHeight);
-	const float width = std::min(textSize.x + 24.0f, rightEdge - cursor.x - gap);
+	const float width = std::min(textSize.x + UiScaled(24.f), rightEdge - cursor.x - gap);
 	if (width <= 0.0f || height <= 0.0f)
 	{
 		return false;
@@ -456,23 +524,22 @@ bool WMenuBar::DrawRightSideButton(const char *label, float &rightEdge, float ro
 	const float left = rightEdge - width;
 	ImGui::SetCursorPos({ left, cursor.y + (rowHeight - height) * 0.5f });
 	StyleColorStack<uint32_t> colors{
-		{ ImGuiCol_Button, kRightSideChipBgCol },
+		{ ImGuiCol_Button, IM_COL32(0, 0, 0, 0) },
 		{ ImGuiCol_ButtonHovered, IM_COL32(255, 255, 255, 16) },
 		{ ImGuiCol_ButtonActive, IM_COL32(255, 255, 255, 23) },
-		{ ImGuiCol_Border, kRightSideChipBorderCol },
 		{ ImGuiCol_BorderShadow, IM_COL32(0, 0, 0, 0) },
 		{ ImGuiCol_Text, kRightSideChipTextCol },
 	};
 	StyleVarStack<float> geometry{
-		{ ImGuiStyleVar_FrameRounding, kRightSideChipRounding },
-		{ ImGuiStyleVar_FrameBorderSize, 1.0f },
+		{ ImGuiStyleVar_FrameRounding, UiScaled(kRightSideChipRounding) },
+		{ ImGuiStyleVar_FrameBorderSize, 0.f },
 		{ ImGuiStyleVar_FrameShadowSize, 0.0f },
 	};
 	StyleVarStack<ImVec2> spacing{
-		{ ImGuiStyleVar_FramePadding, ImVec2{ 8.0f, 0.0f } },
+		{ ImGuiStyleVar_FramePadding, ImVec2{ UiScaled(8.f), 0.f } },
 	};
 	const bool pressed = ImGui::Button(label, { width, height });
-	if (width < textSize.x + 16.0f && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+	if (width < textSize.x + UiScaled(16.f) && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 	{
 		ImGui::SetTooltip("%s", label);
 	}
@@ -495,21 +562,29 @@ bool WMenuBar::Draw()
 	    { ImGuiCol_Header, OpenColor() },
 	    { ImGuiCol_HeaderHovered, HoveredColor() },
 	    { ImGuiCol_HeaderActive, PressedColor() },
-	    { ImGuiCol_Border, PopupBorderColor() },
 	    { ImGuiCol_Separator, kMenuSepCol },
-	    { ImGuiCol_WindowShadowStart, kMenuPopupShadowStartCol },
-	    { ImGuiCol_WindowShadowEnd, kMenuPopupShadowEndCol },
 	};
 
 	StyleVarStack<float> styleVar{
-	    { ImGuiStyleVar_PopupRounding, kMenuPopupRounding },
-	    { ImGuiStyleVar_PopupBorderSize, kMenuPopupBorderSize },
 	    { ImGuiStyleVar_WindowShadowSize, kMenuBarShadowSize },
-	    { ImGuiStyleVar_FrameRounding, kMenuItemFrameRounding },
+	    { ImGuiStyleVar_WindowBorderSize, 0.f },
+	    { ImGuiStyleVar_FrameRounding, UiScaled(kMenuItemFrameRounding) },
 	};
+	float barPaddingY = kMenuFramePaddingY;
+	float captionWidth = 0.f;
+#ifdef _WIN32
+	Window *captionWindow = showCaptionButtons ? Application::GetMainWindow() : nullptr;
+	HWND captionHandle = captionWindow && captionWindow->GetType() == Window::Type::Win32
+	    ? static_cast<HWND>(captionWindow->GetPlatformSpecificHandle()) : nullptr;
+	if (captionHandle)
+	{
+		barPaddingY = std::max(0.f, (UiScaled(32.f) - ImGui::GetTextLineHeight()) * 0.5f);
+		captionWidth = std::round(UiScaled(46.f));
+	}
+#endif
 	StyleVarStack<ImVec2> barStyleVar{
-	    { ImGuiStyleVar_FramePadding, ImVec2{ kMenuFramePaddingX, kMenuFramePaddingY } },
-	    { ImGuiStyleVar_ItemSpacing, ResolveMenuBarSpacing(spacing) },
+	    { ImGuiStyleVar_FramePadding, ImVec2{ UiScaled(kMenuFramePaddingX), barPaddingY } },
+	    { ImGuiStyleVar_ItemSpacing, UiScaled(ResolveMenuBarSpacing(spacing)) },
 	};
 
 	if (ImGui::BeginMainMenuBar())
@@ -518,45 +593,46 @@ bool WMenuBar::Draw()
 		auto [x, y] = ImGui::GetWindowSize();
 		renderWidth = x;
 		renderHeight = y;
-		{
-			ImDrawList *drawList = ImGui::GetWindowDrawList();
-			const ImVec2 barMin = ImGui::GetWindowPos();
-			const ImVec2 barMax = barMin + ImGui::GetWindowSize();
-			drawList->AddLine(
-			    ImVec2{ barMin.x, barMax.y - 1.0f },
-			    ImVec2{ barMax.x, barMax.y - 1.0f },
-			    kMenuBottomBorderCol,
-			    1.0f);
-		}
-
-		for (auto &child : children)
-		{
-			child->Draw();
-			if (auto *menu = dynamic_cast<WMenu *>(child))
-			{
-				menuOpen |= menu->IsOpen();
-			}
-		}
 
 		ImGuiWindow *menuWindow = ImGui::GetCurrentWindow();
 		const ImVec2 menuWindowPos = ImGui::GetWindowPos();
 		const float frameHeight = ImGui::GetFrameHeight();
-		const float contentRight = menuWindowPos.x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-		const ImVec2 rightRegionStart = ImGui::GetCursorScreenPos();
-		const float rightRegionWidth = std::max(0.0f, contentRight - rightRegionStart.x);
+		const float contentRight = menuWindowPos.x + ImGui::GetWindowWidth() -
+		    (captionWidth > 0.f ? 0.f : ImGui::GetStyle().WindowPadding.x);
+		const float captionStart = contentRight - 3.f * captionWidth;
 
-#ifdef _WIN32
-		Window *captionWindow = nullptr;
-		HWND captionHandle = nullptr;
-		if (showCaptionButtons)
+		// BeginMenu uses twice the horizontal item spacing in a menu bar.
+		// Reserve space for an overflow menu before a long label can displace the caption.
+		const float menuGap = 2.f * ImGui::GetStyle().ItemSpacing.x;
+		constexpr const char *overflow = "...##WindowMenuOverflow";
+		const float moreWidth = ImGui::CalcTextSize(overflow, nullptr, true).x + menuGap;
+		for (auto it = children.begin(); it != children.end(); ++it)
 		{
-			captionWindow = Application::GetMainWindow();
-			if (captionWindow && captionWindow->GetType() == Window::Type::Win32)
+			auto *menu = dynamic_cast<WMenu *>(*it);
+			if (menu && captionWidth > 0.f)
 			{
-				captionHandle = (HWND)captionWindow->GetPlatformSpecificHandle();
+				const float remaining = captionStart - ImGui::GetCursorScreenPos().x;
+				const float width = ImGui::CalcTextSize(menu->Text().c_str(), nullptr, true).x + menuGap;
+				if (remaining < width + (it + 1 == children.end() ? 0.f : moreWidth))
+				{
+					MenuPopupStyle overflowStyle{ PopupBorderColor() };
+					StyleVarStack<ImVec2> overflowPadding{ { ImGuiStyleVar_WindowPadding, UiScaled({ kMenuPopupPadding, kMenuPopupPadding }) } };
+					if (ImGui::BeginMenu(overflow))
+					{
+						menuOpen = true;
+						for (; it != children.end(); ++it)
+							(*it)->Draw();
+						ImGui::EndMenu();
+					}
+					break;
+				}
 			}
+			(*it)->Draw();
+			if (menu)
+				menuOpen |= menu->IsOpen();
 		}
-#endif
+
+		const float rightRegionWidth = contentRight - ImGui::GetCursorScreenPos().x;
 
 		if (rightRegionWidth > 1.0f)
 		{
@@ -564,20 +640,11 @@ bool WMenuBar::Draw()
 			ImGui::Dummy(ImVec2{ rightRegionWidth, frameHeight });
 			const ImRect reservedRegion{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
 			CursorStack reservedCursor{ reservedRegion.Min };
-			float rightContentEdge = reservedRegion.Max.x;
-
-#ifdef _WIN32
-			constexpr float captionButtonWidth = 46.0f;
-			constexpr float captionButtonTotalWidth = captionButtonWidth * 3.0f;
-			if (captionHandle)
-			{
-				rightContentEdge -= captionButtonTotalWidth;
-			}
-#endif
+			float rightContentEdge = captionStart;
 
 			if (auto drawRightSide = OnRightSideDraw())
 			{
-				constexpr float minimumRightSideWidth = 156.0f;
+				const float minimumRightSideWidth = UiScaled(156.f);
 				if (rightContentEdge - reservedRegion.Min.x >= minimumRightSideWidth)
 				{
 					ImGui::SetCursorScreenPos(reservedRegion.Min);
@@ -597,110 +664,18 @@ bool WMenuBar::Draw()
 #ifdef _WIN32
 			if (captionHandle)
 			{
-				const float captionButtonStart = reservedRegion.Max.x - captionButtonTotalWidth;
-				if (captionButtonStart >= reservedRegion.Min.x)
-				{
-					ImGui::SetCursorScreenPos(ImVec2{ captionButtonStart, reservedRegion.Min.y });
-					ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-					ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-					ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (frameHeight - ImGui::GetTextLineHeight()) * 0.5f));
-					ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-
-					const ImU32 bgNone = IM_COL32(0, 0, 0, 0);
-					const ImU32 bgHoverChrome = IM_COL32(255, 255, 255, 15);
-					const ImU32 bgPressChrome = IM_COL32(255, 255, 255, 27);
-					const ImU32 bgHoverClose = IM_COL32(196, 43, 28, 255);
-					const ImU32 bgPressClose = IM_COL32(165, 34, 21, 255);
-					const ImU32 chromeGlyph = IM_COL32(204, 207, 214, 255);
-					const ImU32 chromeGlyphHi = IM_COL32(255, 255, 255, 255);
-
-					WINDOWPLACEMENT placement = { sizeof(placement) };
-					::GetWindowPlacement(captionHandle, &placement);
-					const bool zoomed = placement.showCmd == SW_SHOWMAXIMIZED;
-
-					ImGui::PushStyleColor(ImGuiCol_Button, bgNone);
-					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bgHoverChrome);
-					ImGui::PushStyleColor(ImGuiCol_ButtonActive, bgPressChrome);
-					if (ImGui::InvisibleButton("##immortal_cap_min", ImVec2(captionButtonWidth, frameHeight)))
-					{
-						captionWindow->CaptionButtonMinimize();
-					}
-					{
-						const ImVec2 rectMin = ImGui::GetItemRectMin();
-						const ImVec2 rectMax = ImGui::GetItemRectMax();
-						const bool hovered = ImGui::IsItemHovered();
-						const bool active = ImGui::IsItemActive();
-						if (active)
-						{
-							menuWindow->DrawList->AddRectFilled(rectMin, rectMax, bgPressChrome);
-						}
-						else if (hovered)
-						{
-							menuWindow->DrawList->AddRectFilled(rectMin, rectMax, bgHoverChrome);
-						}
-						DrawCaptionChromeMin(rectMin, rectMax, hovered ? chromeGlyphHi : chromeGlyph);
-					}
-					ImGui::PopStyleColor(3);
-					ImGui::SameLine(0.0f, 0.0f);
-
-					ImGui::PushStyleColor(ImGuiCol_Button, bgNone);
-					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bgHoverChrome);
-					ImGui::PushStyleColor(ImGuiCol_ButtonActive, bgPressChrome);
-					if (ImGui::InvisibleButton("##immortal_cap_max", ImVec2(captionButtonWidth, frameHeight)))
-					{
-						captionWindow->CaptionButtonMaximizeOrRestore();
-					}
-					{
-						const ImVec2 rectMin = ImGui::GetItemRectMin();
-						const ImVec2 rectMax = ImGui::GetItemRectMax();
-						const bool hovered = ImGui::IsItemHovered();
-						const bool active = ImGui::IsItemActive();
-						if (active)
-						{
-							menuWindow->DrawList->AddRectFilled(rectMin, rectMax, bgPressChrome);
-						}
-						else if (hovered)
-						{
-							menuWindow->DrawList->AddRectFilled(rectMin, rectMax, bgHoverChrome);
-						}
-						const ImU32 glyphColor = hovered ? chromeGlyphHi : chromeGlyph;
-						if (zoomed)
-						{
-							DrawCaptionChromeRestore(rectMin, rectMax, glyphColor);
-						}
-						else
-						{
-							DrawCaptionChromeMax(rectMin, rectMax, glyphColor);
-						}
-					}
-					ImGui::PopStyleColor(3);
-					ImGui::SameLine(0.0f, 0.0f);
-
-					ImGui::PushStyleColor(ImGuiCol_Button, bgNone);
-					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bgHoverClose);
-					ImGui::PushStyleColor(ImGuiCol_ButtonActive, bgPressClose);
-					if (ImGui::InvisibleButton("##immortal_cap_close", ImVec2(captionButtonWidth, frameHeight)))
-					{
-						::PostMessageW(captionHandle, WM_CLOSE, 0, 0);
-					}
-					{
-						const ImVec2 rectMin = ImGui::GetItemRectMin();
-						const ImVec2 rectMax = ImGui::GetItemRectMax();
-						const bool hovered = ImGui::IsItemHovered();
-						const bool active = ImGui::IsItemActive();
-						if (active)
-						{
-							menuWindow->DrawList->AddRectFilled(rectMin, rectMax, bgPressClose);
-						}
-						else if (hovered)
-						{
-							menuWindow->DrawList->AddRectFilled(rectMin, rectMax, bgHoverClose);
-						}
-						DrawCaptionChromeClose(rectMin, rectMax, hovered ? chromeGlyphHi : chromeGlyph);
-					}
-					ImGui::PopStyleColor(3);
-					ImGui::PopStyleVar(4);
-				}
+				CursorStack cursor{ ImVec2{ captionStart, reservedRegion.Min.y } };
+				const bool focused = Application::Reference().IsHeadless() || ::GetForegroundWindow() == captionHandle;
+				const ImVec2 size{ captionWidth, frameHeight };
+				if (CaptionButton("##immortal_cap_min", CaptionGlyph::Minimize, size, focused))
+					captionWindow->CaptionButtonMinimize();
+				ImGui::SameLine(0.f, 0.f);
+				const auto toggle = ::IsZoomed(captionHandle) ? CaptionGlyph::Restore : CaptionGlyph::Maximize;
+				if (CaptionButton("##immortal_cap_max", toggle, size, focused))
+					captionWindow->CaptionButtonMaximizeOrRestore();
+				ImGui::SameLine(0.f, 0.f);
+				if (CaptionButton("##immortal_cap_close", CaptionGlyph::Close, size, focused))
+					::PostMessageW(captionHandle, WM_CLOSE, 0, 0);
 			}
 #endif
 		}

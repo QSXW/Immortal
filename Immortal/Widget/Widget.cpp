@@ -1,4 +1,5 @@
 #include "Widget.h"
+#include "MenuPopupStyle.h"
 #include "ImGui/GuiLayer.h"
 
 #include <algorithm>
@@ -31,7 +32,6 @@ void SetWidgetArrows(ImFont *font, const char *left, const char *right, const ch
 namespace
 {
 
-constexpr float kRightClickMenuRounding = 8.f;
 constexpr float kRightClickItemRounding = 5.f;
 constexpr float kRightClickPad = 8.f;
 constexpr float kRightClickTextIndent = 12.f;
@@ -42,14 +42,10 @@ constexpr float kRightClickIconSize = 18.f;
 constexpr float kRightClickIconColumn = kRightClickIconSize + 8.f;
 constexpr float kRightClickMinItemWidth = 220.f;
 constexpr float kRightClickMaxItemWidth = 284.f;
-constexpr float kRightClickShadowSize = 20.f;
 constexpr ImU32 kRightClickSepCol = IM_COL32(255, 255, 255, 18);
-constexpr ImU32 kRightClickBorderCol = IM_COL32(255, 255, 255, 24);
 constexpr ImU32 kRightClickActiveCol = IM_COL32(83, 128, 187, 150);
 constexpr ImU32 kRightClickSelectedAccentCol = IM_COL32(84, 158, 255, 255);
 constexpr ImU32 kRightClickAccentCol = IM_COL32(96, 165, 250, 255);
-constexpr ImU32 kRightClickShadowStartCol = IM_COL32(0, 0, 0, 126);
-constexpr ImU32 kRightClickShadowEndCol = IM_COL32(0, 0, 0, 0);
 
 void SelectDockedWindow(ImGuiWindow *window)
 {
@@ -635,25 +631,16 @@ bool WRightClickPopup::DrawForOwner(ImGuiID ownerForGate)
 		return ImGui::ColorConvertFloat4ToU32(v);
 	};
 	const ImU32 popupBgF = mulAlpha(backgroundColor, fade);
-	const ImU32 borderF = mulAlpha(kRightClickBorderCol, fade);
 	const ImU32 sepF = mulAlpha(kRightClickSepCol, fade);
 	const ImU32 textF = mulAlpha(color, fade);
 	const ImU32 hoverF = mulAlpha(hoveredColor, fade);
 	const ImU32 activeF = mulAlpha(kRightClickActiveCol, fade);
 	const ImU32 selectedAccentF = mulAlpha(kRightClickSelectedAccentCol, fade);
 
+	MenuPopupStyle popupStyle{ 0, fade };
 	StyleColorStack<uint32_t> styleColorStack{
 	    { ImGuiCol_PopupBg, popupBgF },
-	    { ImGuiCol_Border, borderF },
 	    { ImGuiCol_Separator, sepF },
-	    { ImGuiCol_WindowShadowStart, mulAlpha(kRightClickShadowStartCol, fade) },
-	    { ImGuiCol_WindowShadowEnd, kRightClickShadowEndCol },
-	};
-
-	StyleVarStack<float> styleVarStack{
-	    { ImGuiStyleVar_PopupRounding, kRightClickMenuRounding },
-	    { ImGuiStyleVar_PopupBorderSize, 1.0f },
-	    { ImGuiStyleVar_WindowShadowSize, kRightClickShadowSize },
 	};
 
 	const float itemHeight = std::max(GetTextLineHeight() + 8.0f, ItemHeight());
