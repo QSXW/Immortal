@@ -107,8 +107,16 @@ bool DirectXShaderCompiler::Compile(const std::string     &name,
 	    L"-E", lEntryPoint.c_str(),
         L"-T", GetShaderTarget(stage),
     };
+    CComPtr<IDxcIncludeHandler> includes;
     if (binaryType == ShaderBinaryType::SPIRV)
     {
+        arguments.emplace_back(L"-I");
+        arguments.emplace_back(L"Assets/Shaders/hlsl");
+        if (FAILED(utils->CreateDefaultIncludeHandler(&includes)))
+        {
+            error = "Cannot create the HLSL include handler.";
+            return false;
+        }
 		arguments.emplace_back(L"-fvk-use-scalar-layout");
 		if (vulkanDescriptorBindings)
 		{
@@ -160,7 +168,7 @@ bool DirectXShaderCompiler::Compile(const std::string     &name,
         &buffer,
         arguments.data(),
         (uint32_t) arguments.size(),
-        nullptr,
+        includes ? includes.operator->() : nullptr,
         IID_PPV_ARGS(&result)
     );
 
