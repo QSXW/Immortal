@@ -25,9 +25,7 @@ namespace Immortal
 
 static constexpr int    MIN_FRAMES                 = 25;
 static constexpr size_t MAX_QUEUE_SIZE             = 15 * 1024 * 1024;
-static constexpr double AV_SYNC_THRESHOLD_MIN      = 0.04;
 static constexpr double AV_SYNC_THRESHOLD_MAX      = 0.1;
-static constexpr double AV_SYNC_FRAMEDUP_THRESHOLD = 0.1;
 static constexpr int    AUDIO_DIFF_AVG_NB          = 20;
 static constexpr double AV_NOSYNC_THRESHOLD        = 10.0;
 static constexpr size_t TIMELINE_STEP_CACHE_LIMIT  = 16;
@@ -70,19 +68,28 @@ static void CopyHDRPictureProperties(Picture &destination, const Picture &source
 	}
 }
 
-static double GetClock(const FfplayClock &c)
+static double GetClockLocked(const FfplayClock &c, double now)
 {
+	if (c.queueSerial && c.queueSerial->load(std::memory_order_acquire) != c.serial)
+		return NAN;
 	if (c.paused)
 		return c.pts;
-	double time = SteadyTimeSeconds();
-	return c.ptsDrift + time - (time - c.lastUpdated) * (1.0 - c.speed);
+	if (now > c.validUntil)
+		return NAN;
+	return c.pts + (now - c.lastUpdated) * c.speed;
 }
 
-static void SetClockAt(FfplayClock &c, double pts, int serial, double time)
+static double GetClock(const FfplayClock &c)
+{
+	std::lock_guard lock{ c.mutex };
+	return GetClockLocked(c, SteadyTimeSeconds());
+}
+
+static void SetClockLocked(FfplayClock &c, double pts, int serial, double time)
 {
 	c.pts         = pts;
 	c.lastUpdated = time;
-	c.ptsDrift    = pts - time;
+	c.validUntil  = INFINITY;
 	c.serial      = serial;
 }
 
@@ -173,73 +180,58 @@ static bool AreAudioSpecsEqual(
 
 static void SetClock(FfplayClock &c, double pts, int serial)
 {
-	SetClockAt(c, pts, serial, SteadyTimeSeconds());
+	std::lock_guard lock{ c.mutex };
+	SetClockLocked(c, pts, serial, SteadyTimeSeconds());
 }
 
-static void SetClockSpeed(FfplayClock &c, double speed)
+static bool SetClockSpeed(FfplayClock &c, double speed)
 {
-	if (c.speed != speed)
-	{
-		SetClock(c, GetClock(c), c.serial);
-		c.speed = speed;
-	}
+	std::lock_guard lock{ c.mutex };
+	if (c.speed == speed)
+		return false;
+	const double now = SteadyTimeSeconds();
+	c.pts = GetClockLocked(c, now);
+	c.lastUpdated = now;
+	c.speed = speed;
+	return true;
 }
 
 static void InitClock(FfplayClock &c, std::atomic<int> *queueSerial)
 {
+	std::lock_guard lock{ c.mutex };
 	c.speed       = 1.0;
-	c.paused      = false;
 	c.queueSerial = queueSerial;
-	SetClock(c, NAN, -1);
+	SetClockLocked(c, NAN, -1, SteadyTimeSeconds());
 }
 
 static void SyncClockToSlave(FfplayClock &c, const FfplayClock &slave)
 {
-	SetClockSpeed(c, slave.speed);
-	double clockVal  = GetClock(c);
-	double slaveVal  = GetClock(slave);
-	if (!std::isnan(slaveVal) && (std::isnan(clockVal) || std::fabs(clockVal - slaveVal) > AV_NOSYNC_THRESHOLD))
-	{
-		SetClock(c, slaveVal, slave.serial);
-	}
+	std::scoped_lock lock{ c.mutex, slave.mutex };
+	const double now = SteadyTimeSeconds();
+	const double slaveVal = GetClockLocked(slave, now);
+	if (!std::isfinite(slaveVal))
+		return;
+	const double clockVal = GetClockLocked(c, now);
+	const bool reset = !std::isfinite(clockVal) || std::fabs(clockVal - slaveVal) > AV_NOSYNC_THRESHOLD;
+	if (reset || c.speed != slave.speed)
+		SetClockLocked(c, reset ? slaveVal : clockVal, slave.serial, now);
+	c.speed = slave.speed;
 }
 
-static double ComputeTargetDelay(double delay, double diff, FfplayVideoState &vs)
+static double ComputeTargetDelay(double duration, double error)
 {
-	double syncThreshold;
-
-	if (vs.avSyncType == FfplayAvSyncType::VideoMaster)
-		return delay;
-
-	if (!std::isnan(diff))
-	{
-		if (diff <= -AV_NOSYNC_THRESHOLD)
-			return 0;
-
-		if (diff >= AV_NOSYNC_THRESHOLD)
-			return 2.0 * delay;
-
-		syncThreshold = std::max(AV_SYNC_THRESHOLD_MIN, std::min(AV_SYNC_THRESHOLD_MAX, delay));
-
-		if (std::fabs(diff) < AV_NOSYNC_THRESHOLD)
-		{
-			if (diff <= -syncThreshold)
-				delay = std::max(0.0, delay + diff);
-			else if (diff >= syncThreshold && delay > AV_SYNC_FRAMEDUP_THRESHOLD)
-				delay = delay + diff;
-			else if (diff >= syncThreshold)
-				delay = 2.0 * delay;
-		}
-	}
-	return delay;
+	if (!std::isfinite(error) || std::abs(error) >= AV_NOSYNC_THRESHOLD || std::abs(error) < 0.001)
+		return duration;
+	const double limit = duration * (std::abs(error) < 0.3 ? 0.1 : 0.4);
+	return duration + std::clamp(error * 0.1, -limit, limit);
 }
 
 static double VpDuration(double lastPts, double curPts, double maxFrameDuration, double fallbackDur)
 {
-	double dur = curPts - lastPts;
-	if (std::isnan(dur) || dur <= 0 || dur > maxFrameDuration)
-		return fallbackDur;
-	return dur;
+	const double dur = curPts - lastPts;
+	if (std::isfinite(dur) && dur > 0 && dur <= maxFrameDuration)
+		return dur;
+	return std::isfinite(fallbackDur) && fallbackDur > 0 ? fallbackDur : 1.0 / 30.0;
 }
 
 static bool HasComparablePts(const Picture &picture)
@@ -604,7 +596,7 @@ public:
 
 	double GetMasterClock();
 
-	void UpdateAudioClockFromOutput(double callbackTime);
+	void UpdateAudioClockFromOutput(double callbackTime, uint32_t written, uint32_t requested);
 
 public:
     const Vision::DisplayOrientation *GetDisplayOrientation() const
@@ -694,24 +686,23 @@ public:
             playbackAppliedSeekSerial.load(std::memory_order_acquire) >= serial;
     }
 
-    void SetPause(bool enabled)
+    bool SetPause(bool enabled)
     {
-		const bool wasPaused = vs.pause.load(std::memory_order_acquire);
-		if (wasPaused == enabled)
 		{
-			return;
+			std::scoped_lock lock{ vs.vidclk.mutex, vs.audclk.mutex, vs.extclk.mutex };
+			if (vs.pause.load() == enabled)
+				return false;
+			const double now = SteadyTimeSeconds();
+			for (auto *clock : { &vs.vidclk, &vs.audclk, &vs.extclk })
+			{
+				clock->pts = GetClockLocked(*clock, now);
+				clock->lastUpdated = now;
+				clock->paused = enabled;
+			}
+			if (!enabled)
+				SetClockLocked(vs.audclk, NAN, -1, now);
+			vs.pause.store(enabled);
 		}
-
-		if (!enabled && wasPaused)
-		{
-			double now = SteadyTimeSeconds();
-			vs.vidclk.ptsDrift += now - vs.vidclk.lastUpdated;
-			SetClock(vs.vidclk, GetClock(vs.vidclk), vs.vidclk.serial);
-		}
-		vs.pause.store(enabled);
-		vs.vidclk.paused = enabled;
-		vs.audclk.paused = enabled;
-		vs.extclk.paused = enabled;
 
         if (audioStream)
         {
@@ -719,6 +710,7 @@ public:
 			audioStream->Reset();
 			audioStream->Start();
         }
+		return true;
     }
 
     void EnumerateTracks(MediaType mediaType, std::vector<Vision::TrackInfo> &tracks)
@@ -964,7 +956,6 @@ public:
 	int lastDequeuedAudioPacketSerial = -1;
 	int outputAudioPacketSerial       = -1;
 
-	double audioCallbackTime = 0.0;
 
 #if IMMORTAL_HAVE_VIDEO_PLAYER_STATISTIC
 	Timer timer;
@@ -1196,7 +1187,6 @@ void VideoPlayerContext::ResetAudioPlaybackState()
 	vs.eof.store(false);
 	playbackAudioDecoderDrained.store(false, std::memory_order_release);
 	InitClock(vs.audclk, &vs.audioq.serial);
-	SyncClockToSlave(vs.extclk, vs.audclk);
 }
 
 CodecError VideoPlayerContext::SwitchAudioTrackLocked(Vision::FFFormat *format, int index)
@@ -1240,15 +1230,6 @@ CodecError VideoPlayerContext::SwitchAudioTrackLocked(Vision::FFFormat *format, 
 		audioDecoder->Flush();
 	}
 	ResetAudioPlaybackState();
-	double videoClock = GetClock(vs.vidclk);
-	if (!std::isnan(videoClock))
-	{
-		const int audioSerial = vs.audioq.SerialSnapshot();
-		vs.audioClock = videoClock;
-		vs.audioClockSerial = audioSerial;
-		SetClock(vs.audclk, videoClock, audioSerial);
-		SyncClockToSlave(vs.extclk, vs.audclk);
-	}
 
 	ret = ReopenAudioDecoder();
 	if (ret != CodecError::Success)
@@ -1260,7 +1241,8 @@ CodecError VideoPlayerContext::SwitchAudioTrackLocked(Vision::FFFormat *format, 
 		return ret;
 	}
 
-	if (!audioMixerMode && !audioStream && mode == VideoPlayerMode::Playing)
+	if (!audioMixerMode && !audioStream && mode == VideoPlayerMode::Playing &&
+		playbackReadThreadActive.load(std::memory_order_acquire))
 	{
 		AudioDevice *audioDevice = AudioDevice::GetInstance();
 		if (audioDevice)
@@ -1909,24 +1891,29 @@ CodecError VideoPlayerContext::Open(const String &path, const Vision::DecodingPr
 		CodecInfo info{};
 		if (demuxer->GetStreamInfo(kDecoderSlotMediaType[i], info) == CodecError::Success)
 		{
-			auto decoder = new Vision::FFCodec{};
-			decoder->SetPreference(kDecoderSlotMediaType[i] == MediaType::Subtitle ? Vision::DecodingPreference::Software : preference);
-			if (decoder->OpenDecoder(info) != CodecError::Success)
+			Ref<VideoCodec> selected;
+			auto *ff = new Vision::FFCodec{};
+			selected = ff;
+			ff->SetPreference(kDecoderSlotMediaType[i] == MediaType::Subtitle ? Vision::DecodingPreference::Software : preference);
+			const auto opened = ff->OpenDecoder(info);
+			if (opened != CodecError::Success)
 			{
+				if (kDecoderSlotMediaType[i] != MediaType::Subtitle &&
+					(opened == CodecError::NotImplement || opened == CodecError::UnsupportFormat))
+					return opened;
 				return CodecError::FailedToCallDecoder;
 			}
-
 			if (kDecoderSlotMediaType[i] == MediaType::Video)
 			{
-				colorSpace = decoder->GetColorSpace();
-				colorPrimaries = decoder->GetColorPrimaries();
-				colorTransferCharacteristic = decoder->GetColorTransferCharacteristic();
+				colorSpace = ff->GetColorSpace();
+				colorPrimaries = ff->GetColorPrimaries();
+				colorTransferCharacteristic = ff->GetColorTransferCharacteristic();
 			}
 
-			auto animator = decoder->GetAddress<Animator>();
+			auto animator = selected->GetAddress<Animator>();
 			*animator = demuxer->GetAnimator(kDecoderSlotMediaType[i]);
 
-			*codecs[i] = decoder;
+			*codecs[i] = std::move(selected);
 			threadPools[i]->reset(new ThreadPool{1});
 		}
 	}
@@ -1979,7 +1966,7 @@ void VideoPlayerContext::Playback()
 
 	InitClock(vs.audclk, &vs.audioq.serial);
 	InitClock(vs.vidclk, &vs.videoq.serial);
-	InitClock(vs.extclk, &vs.audioq.serial);
+	InitClock(vs.extclk, nullptr);
 
 	vs.audioq.Start();
 	vs.videoq.Start();
@@ -2013,6 +2000,8 @@ void VideoPlayerContext::ReadThreadPlayback()
     std::array<int64_t, 2> dispatchedIndexedTargets{
         std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::min()};
 	const int maxVideoPackets = std::max(MIN_FRAMES * 4, kCacheSize * 8);
+	const int videoReadAheadPackets = maxVideoPackets * 4;
+	const size_t videoReadAheadBytes = MAX_QUEUE_SIZE * 4;
 	// TrueHD in Blu-ray transport streams can exceed 1,000 packets per second.
 	// A 100-packet queue only buffers a few display frames and repeatedly stalls
 	// demuxing before the next video packet arrives. The byte limit below still
@@ -2062,9 +2051,6 @@ void VideoPlayerContext::ReadThreadPlayback()
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }
-
-
-
             const int serial = vs.videoq.SerialSnapshot();
             CodedFrame packet;
             CodecError result;
@@ -2091,10 +2077,15 @@ void VideoPlayerContext::ReadThreadPlayback()
 			continue;
 		}
 
-		bool videoFull = decoder && (vs.videoq.nbPackets >= maxVideoPackets || vs.videoq.sizeBytes >= MAX_QUEUE_SIZE);
-		bool audioFull = audioDecoder && (vs.audioq.nbPackets >= maxAudioPackets || vs.audioq.sizeBytes >= MAX_QUEUE_SIZE);
-		bool subtitleFull = subtitlePreviewEnabled.load(std::memory_order_acquire) &&
-			subtitleDecoder && vs.subtitleq.nbPackets >= maxSubtitlePackets;
+		bool videoFull = decoder && vs.videoq.AtCapacity(maxVideoPackets, MAX_QUEUE_SIZE);
+		if (videoFull && audioDecoder && vs.audioq.PacketCount() == 0 &&
+		    audioFrameSlots.size() < MIN_FRAMES)
+		{
+			videoFull = vs.videoq.AtCapacity(videoReadAheadPackets, videoReadAheadBytes);
+		}
+		const bool audioFull = audioDecoder && vs.audioq.AtCapacity(maxAudioPackets, MAX_QUEUE_SIZE);
+		const bool subtitleFull = subtitlePreviewEnabled.load(std::memory_order_acquire) &&
+			subtitleDecoder && vs.subtitleq.AtCapacity(maxSubtitlePackets, MAX_QUEUE_SIZE);
 		if (videoFull || audioFull || subtitleFull)
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2155,7 +2146,11 @@ void VideoPlayerContext::ReadThreadPlayback()
 			{
 			case MediaType::Video:
 				if (queueVideoPacket)
-					vs.videoq.PutIfSerial(std::move(codedFrame), maxVideoPackets, MAX_QUEUE_SIZE, videoQueueSerial);
+				{
+					vs.videoq.PutIfSerial(std::move(codedFrame),
+						audioDecoder ? videoReadAheadPackets : maxVideoPackets,
+						audioDecoder ? videoReadAheadBytes : MAX_QUEUE_SIZE, videoQueueSerial);
+				}
 				break;
 			case MediaType::Audio:
 				if (queueAudioPacket)
@@ -2175,7 +2170,7 @@ void VideoPlayerContext::ReadThreadPlayback()
 			if (queueVideoPacket)
 			{
 				Vision::CodedFrame nullPkt{ (uint8_t *)nullptr };
-				vs.videoq.PutIfSerial(std::move(nullPkt), maxVideoPackets, SIZE_MAX, videoQueueSerial);
+				vs.videoq.PutIfSerial(std::move(nullPkt), videoReadAheadPackets, SIZE_MAX, videoQueueSerial);
 			}
 			if (queueAudioPacket)
 			{
@@ -2515,6 +2510,9 @@ void VideoPlayerContext::HandleSeekInReadThread()
 			outputAudioFrame = {};
 			unconsumedSamples = 0;
 			lastAudioTimestamp = INT64_MIN;
+			vs.audioClock = NAN;
+			vs.audioClockSerial = -1;
+			outputAudioPacketSerial = -1;
 		}
 		audioSize = 0;
 
@@ -2543,17 +2541,14 @@ void VideoPlayerContext::HandleSeekInReadThread()
 		subtitleCues.clear();
 	}
 
-	vs.audioClock       = NAN;
-	vs.audioClockSerial = -1;
 	vs.eof.store(false);
 	playbackVideoDecoderDrained.store(false, std::memory_order_release);
 	playbackAudioDecoderDrained.store(false, std::memory_order_release);
 	lastDequeuedAudioPacketSerial = -1;
-	outputAudioPacketSerial       = -1;
 
 	InitClock(vs.audclk, &vs.audioq.serial);
 	InitClock(vs.vidclk, &vs.videoq.serial);
-	InitClock(vs.extclk, &vs.audioq.serial);
+	InitClock(vs.extclk, nullptr);
 
 	CodecError seekResult = demuxer->Seek(seekType, seekPos, seekMin, seekMax);
 	if (seekResult == CodecError::Success)
@@ -2600,29 +2595,28 @@ double VideoPlayerContext::GetMasterClock()
 // ---------------------------------------------------------------------------
 // UpdateAudioClockFromOutput — ffplay sdl_audio_callback tail
 // ---------------------------------------------------------------------------
-void VideoPlayerContext::UpdateAudioClockFromOutput(double callbackTime)
+void VideoPlayerContext::UpdateAudioClockFromOutput(double callbackTime, uint32_t written, uint32_t requested)
 {
-	if (!std::isnan(vs.audioClock))
+	if (!written || !outputAudioFrame || !std::isfinite(vs.audioClock))
+		return;
+	const int bytesPerFrame = (int)outputAudioFrame.GetFormat().GetTexelSize() * GetAudioOutputChannelCount();
+	const int deviceRate = audioDeviceSampleRate.load(std::memory_order_relaxed);
+	if (bytesPerFrame <= 0 || deviceRate <= 0)
+		return;
+	const int sampleRate = outputAudioFrame.GetSampleRate() > 0 ? outputAudioFrame.GetSampleRate() : 48000;
+	const double period = (double)vs.audioHwBufSize.load(std::memory_order_relaxed) / bytesPerFrame;
+	const double queued = std::max(0.0, 2.0 * period - (double)(requested - written));
+	const double latency = (queued + unconsumedSamples) / sampleRate;
+
 	{
-		int numChannel = GetAudioOutputChannelCount();
-		int bytesPerFrame = outputAudioFrame ? (int)outputAudioFrame.GetFormat().GetTexelSize() * numChannel : 4;
-
-		int sampleRate = 48000;
-		if (outputAudioFrame && outputAudioFrame.GetSampleRate() > 0)
-			sampleRate = outputAudioFrame.GetSampleRate();
-		SetClockSpeed(vs.audclk, (double)audioDeviceSampleRate.load(std::memory_order_relaxed) / sampleRate);
-
-		int hwBufBytes       = vs.audioHwBufSize;
-		int unconsumedBytes  = (int)unconsumedSamples * bytesPerFrame;
-		int bytesPerSec      = bytesPerFrame * sampleRate;
-
-		double latencySeconds = 0.0;
-		if (bytesPerSec > 0)
-			latencySeconds = (double)(2 * hwBufBytes + unconsumedBytes) / (double)bytesPerSec;
-
-		SetClockAt(vs.audclk, vs.audioClock - latencySeconds, vs.audioClockSerial, callbackTime);
-		SyncClockToSlave(vs.extclk, vs.audclk);
+		std::lock_guard lock{ vs.audclk.mutex };
+		if (vs.audclk.paused || vs.audioClockSerial != vs.audioq.SerialSnapshot())
+			return;
+		SetClockLocked(vs.audclk, vs.audioClock - latency, vs.audioClockSerial, callbackTime);
+		vs.audclk.speed = (double)deviceRate / sampleRate;
+		vs.audclk.validUntil = callbackTime + std::max(queued, (double)written) / deviceRate;
 	}
+	SyncClockToSlave(vs.extclk, vs.audclk);
 }
 
 // ---------------------------------------------------------------------------
@@ -2846,8 +2840,6 @@ VideoPlayerContext::~VideoPlayerContext()
 	vs.videoq.Abort();
 	vs.audioq.Abort();
 	vs.subtitleq.Abort();
-
-
 	{
 		std::lock_guard<std::mutex> lock{ playbackPictureCapMutex };
 		playbackPictureCapCv.notify_all();
@@ -3012,7 +3004,14 @@ uint32_t VideoPlayerContext::GetAudioData(uint8_t *data, uint32_t samples)
 		return numSamples;
 	}
 
-	audioCallbackTime = SteadyTimeSeconds();
+	if (vs.seekReq.load(std::memory_order_acquire) || vs.pause.load())
+		return 0;
+	if (unconsumedSamples && outputAudioPacketSerial != vs.audioq.SerialSnapshot())
+	{
+		outputAudioFrame = {};
+		unconsumedSamples = 0;
+	}
+	const double audioCallbackTime = SteadyTimeSeconds();
 
 	uint32_t numSamples = WriteAudioData(data, samples);
 	while (numSamples != samples)
@@ -3068,7 +3067,7 @@ uint32_t VideoPlayerContext::GetAudioData(uint8_t *data, uint32_t samples)
 		numSamples += WriteAudioData(&data[numSamples * bytePerPixel], samples - numSamples);
 	}
 
-	UpdateAudioClockFromOutput(audioCallbackTime);
+	UpdateAudioClockFromOutput(audioCallbackTime, numSamples, samples);
 
 	return numSamples;
 }
@@ -3226,14 +3225,11 @@ Picture VideoPlayerComponent::GetIndexedTimelinePicture(int64_t pts, Rational ti
     if (player->HasPendingSeek()) return {};
     const Rational sourceTimebase = GetAnimator(MediaType::Video)->TimebaseRational;
     Picture newestCompleted;
-
-
     for (size_t count = 0; count < 8; ++count)
     {
         Picture next = player->GetPicture();
         if (!next) break;
         indexedTimelinePictures[indexedTimelinePictureCursor++ % indexedTimelinePictures.size()] = next;
-
         if (next.GetTimestamp() != player->indexedTimelineLookahead.load(std::memory_order_acquire))
             newestCompleted = next;
         player->PopPicture();
@@ -3263,6 +3259,11 @@ static inline int64_t RescaleTimestamp(int64_t timestamp, int64_t a, int64_t b)
 // ---------------------------------------------------------------------------
 Picture VideoPlayerComponent::GetLivePicture()
 {
+    return GetLivePicture(false);
+}
+
+Picture VideoPlayerComponent::GetLivePicture(bool previewKeyframe)
+{
 	exportRequestedPts = std::numeric_limits<int64_t>::min();
 	if (player->mode != VideoPlayerMode::Playing)
 	{
@@ -3290,9 +3291,8 @@ Picture VideoPlayerComponent::GetLivePicture()
 
 	auto &vs = player->vs;
 	const double playbackRate = player->playbackSpeed.load(std::memory_order_relaxed);
-	if (vs.vidclk.speed != playbackRate)
+	if (SetClockSpeed(vs.vidclk, playbackRate))
 	{
-		SetClockSpeed(vs.vidclk, playbackRate);
 		videoFrameTimer = SteadyTimeSeconds();
 	}
 
@@ -3318,20 +3318,6 @@ Picture VideoPlayerComponent::GetLivePicture()
 		return {};
 	}
 
-	if (vs.pause.load())
-	{
-		if (!player->timelineDecodeDrive && !seekRequestActive)
-		{
-			return currentPicture;
-		}
-	}
-
-	if (!seekRequestActive && player->audioDecoder && vs.avSyncType == FfplayAvSyncType::AudioMaster
-	    && std::isnan(vs.audioClock))
-	{
-		return currentPicture;
-	}
-
 	if (vs.pause.load() && !seekRequestActive)
 	{
 		return currentPicture;
@@ -3347,7 +3333,7 @@ Picture VideoPlayerComponent::GetLivePicture()
 
 	int64_t  picTimestamp = picture.GetTimestamp();
 	Rational picTimebase  = picture.GetTimebase();
-	double   picPts       = (picTimebase.denominator != 0) ? (double)picTimestamp * picTimebase.Normalize() : NAN;
+	double   picPts       = HasComparablePts(picture) ? (double)picTimestamp * picTimebase.Normalize() : NAN;
 	if (seekRequestActive)
 	{
 		Picture closestBeforeTarget;
@@ -3357,7 +3343,7 @@ Picture VideoPlayerComponent::GetLivePicture()
 		// seek request active and continue draining over later UI ticks instead.
 		constexpr size_t kMaximumSeekPicturesPerRefresh = 24;
 		size_t skippedPictures = 0;
-		while (picture && ComparePicturePts(picture, videoSeekTargetPts, videoSeekTargetTimebase) < 0)
+		while (!previewKeyframe && picture && ComparePicturePts(picture, videoSeekTargetPts, videoSeekTargetTimebase) < 0)
 		{
 			if (skippedPictures >= kMaximumSeekPicturesPerRefresh)
 			{
@@ -3390,7 +3376,7 @@ Picture VideoPlayerComponent::GetLivePicture()
 			}
 			picTimestamp = picture.GetTimestamp();
 			picTimebase  = picture.GetTimebase();
-			picPts       = (picTimebase.denominator != 0) ? (double)picTimestamp * picTimebase.Normalize() : NAN;
+			picPts       = HasComparablePts(picture) ? (double)picTimestamp * picTimebase.Normalize() : NAN;
 		}
 		if (picture)
 		{
@@ -3402,7 +3388,7 @@ Picture VideoPlayerComponent::GetLivePicture()
 					picture = cached;
 					picTimestamp = picture.GetTimestamp();
 					picTimebase  = picture.GetTimebase();
-					picPts       = (picTimebase.denominator != 0) ? (double)picTimestamp * picTimebase.Normalize() : NAN;
+					picPts       = HasComparablePts(picture) ? (double)picTimestamp * picTimebase.Normalize() : NAN;
 					cmp = 0;
 				}
 			}
@@ -3473,11 +3459,14 @@ Picture VideoPlayerComponent::GetLivePicture()
 		lastVideoQueueSerialForFrameTimer = queueSerial;
 	}
 
-	double now = SteadyTimeSeconds();
+	const double now = SteadyTimeSeconds();
+	const double master = vs.avSyncType == FfplayAvSyncType::VideoMaster ? NAN : player->GetMasterClock();
+	const double untilPts = (picPts - master) / playbackRate;
 
 	if (!videoFrameTimerInit)
 	{
-		videoFrameTimer     = now;
+		videoFrameTimer = std::isfinite(untilPts) && std::abs(untilPts) < AV_NOSYNC_THRESHOLD
+			? now + untilPts : now;
 		videoFrameTimerInit = true;
 		videoLastDisplayedPts    = picPts;
 		videoLastDisplayedSerial = queueSerial;
@@ -3493,55 +3482,38 @@ Picture VideoPlayerComponent::GetLivePicture()
 		return picture;
 	}
 
-	double lastDuration = VpDuration(videoLastDisplayedPts, picPts, vs.maxFrameDuration, fallbackDur);
-
-	double masterClock = player->GetMasterClock();
-	double diff = GetClock(vs.vidclk) - masterClock;
-	double delay = ComputeTargetDelay(lastDuration / playbackRate, diff / playbackRate, vs);
-
-	if (now < videoFrameTimer + delay)
+	const double duration = VpDuration(videoLastDisplayedPts, picPts, vs.maxFrameDuration, fallbackDur) / playbackRate;
+	const double error = untilPts - (videoFrameTimer + duration - now);
+	double due = videoFrameTimer + ComputeTargetDelay(duration, error);
+	if (std::isfinite(error) && std::abs(error) >= 1.0 && std::abs(error) < AV_NOSYNC_THRESHOLD)
 	{
-		return currentPicture;
+		due = now + untilPts;
 	}
-
-	videoFrameTimer += delay;
-	if (delay > 0 && now - videoFrameTimer > AV_SYNC_THRESHOLD_MAX)
-		videoFrameTimer = now;
-
-	videoLastDisplayedPts    = picPts;
-	videoLastDisplayedSerial = queueSerial;
-
-	SetClock(vs.vidclk, picPts, queueSerial);
-	SyncClockToSlave(vs.extclk, vs.vidclk);
+	if (now < due)
+		return currentPicture;
 
 	player->PopPicture();
-
-	int framedrop = vs.framedrop;
-	// Retain the visible EOF tail at normal speed. Faster playback may need
-	// several decoded frames per UI refresh, including video-only streams.
-	bool canDrop = playbackRate > 1.0 ||
-		(!vs.eof.load(std::memory_order_acquire) &&
-		 (framedrop > 0 || (framedrop < 0 && vs.avSyncType != FfplayAvSyncType::VideoMaster)));
-	for (int dropped = 0; canDrop && dropped < 128; ++dropped)
+	const bool canDrop = playbackRate > 1.0 || vs.framedrop != 0;
+	for (int dropped = 0; canDrop && dropped < 16; ++dropped)
 	{
 		Picture next = player->GetPicture();
-		if (!next) break;
-		int64_t  nextTs = next.GetTimestamp();
-		Rational nextTb = next.GetTimebase();
-		double   nextPts = (nextTb.denominator != 0) ? (double)nextTs * nextTb.Normalize() : NAN;
-		double   nextDur = VpDuration(picPts, nextPts, vs.maxFrameDuration, fallbackDur) / playbackRate;
-		if (SteadyTimeSeconds() <= videoFrameTimer + nextDur) break;
-
+		if (!HasComparablePts(next) || !std::isfinite(picPts))
+			break;
+		const double nextPts = (double)next.GetTimestamp() * next.GetTimebase().Normalize();
+		const double gap = nextPts - picPts;
+		if (!(gap > 0 && gap <= vs.maxFrameDuration) || now < due + gap / playbackRate)
+			break;
 		vs.frameDropsLate++;
-		videoFrameTimer += nextDur;
+		due += gap / playbackRate;
 		picture = next;
 		picPts = nextPts;
-		videoLastDisplayedPts = picPts;
-		SetClock(vs.vidclk, picPts, queueSerial);
-		SyncClockToSlave(vs.extclk, vs.vidclk);
 		player->PopPicture();
 	}
-
+	videoFrameTimer = !std::isfinite(master) && now - due > AV_SYNC_THRESHOLD_MAX ? now : due;
+	videoLastDisplayedPts = picPts;
+	videoLastDisplayedSerial = queueSerial;
+	SetClock(vs.vidclk, picPts, queueSerial);
+	SyncClockToSlave(vs.extclk, vs.vidclk);
 	currentPicture = picture;
 	return picture;
 }
@@ -3561,8 +3533,6 @@ Picture VideoPlayerComponent::GetTimelinePicture(int64_t pts, Rational timebase)
     }
     timelinePinnedPicturePts = std::numeric_limits<int64_t>::min();
     timelinePinnedPictureTimebase = {};
-
-
     ClearTimelineStepCaches(this);
     bool reachedTarget = false;
     for (size_t consumed = 0; consumed < 64; ++consumed)
@@ -3574,8 +3544,6 @@ Picture VideoPlayerComponent::GetTimelinePicture(int64_t pts, Rational timebase)
         }
         if (ComparePicturePts(next, pts, timebase) > 0)
         {
-
-
             if (!currentPicture)
             {
                 currentPicture = next;
@@ -3595,8 +3563,6 @@ Picture VideoPlayerComponent::GetTimelinePicture(int64_t pts, Rational timebase)
     {
         const bool reachedSeek = currentPicture &&
             ComparePicturePts(currentPicture, videoSeekTargetPts, videoSeekTargetTimebase) >= 0;
-
-
         if (!reachedTarget && !reachedSeek && !player->IsPlaybackDrained(MediaType::Video))
         {
             return {};
@@ -3606,7 +3572,6 @@ Picture VideoPlayerComponent::GetTimelinePicture(int64_t pts, Rational timebase)
         videoSeekRequestSerial = 0;
         videoSeekForceDecode = false;
     }
-
     videoFrameTimerInit = false;
     if (currentPicture && currentPicture.GetTimebase().denominator > 0)
     {
@@ -3637,8 +3602,6 @@ Picture VideoPlayerComponent::GetExportPicture(int64_t pts, Rational timebase)
     const bool initialized = exportRequestedPts != std::numeric_limits<int64_t>::min();
     if (!initialized || target != exportRequestedPts)
     {
-
-
         const bool covered = initialized && HasComparablePts(currentPicture) &&
             ComparePicturePts(currentPicture, target, sourceTimebase) <= 0 &&
             target <= exportRequestedPts;
@@ -3649,8 +3612,6 @@ Picture VideoPlayerComponent::GetExportPicture(int64_t pts, Rational timebase)
             forwardDistance > 0.0L && forwardDistance <= 1.0L;
         if (!covered && !advanceDecoder)
         {
-
-
             SeekToFrame(MediaType::Video, target, true);
         }
         exportRequestedPts = target;
@@ -3671,8 +3632,6 @@ Picture VideoPlayerComponent::GetExportPicture(int64_t pts, Rational timebase)
         videoFrameTimerInit = false;
         return currentPicture;
     };
-
-
     for (size_t consumed = 0; consumed < 64; ++consumed)
     {
         if (HasComparablePts(currentPicture) &&
@@ -3687,7 +3646,6 @@ Picture VideoPlayerComponent::GetExportPicture(int64_t pts, Rational timebase)
             {
                 return publish();
             }
-
             return {};
         }
         if (ComparePicturePts(next, target, sourceTimebase) > 0)
@@ -3878,7 +3836,8 @@ const Vision::DisplayOrientation *VideoPlayerComponent::GetDisplayOrientation() 
 
 void VideoPlayerComponent::OnPause(bool enabled)
 {
-	player->SetPause(enabled);
+	if (player->SetPause(enabled) && !enabled)
+		videoFrameTimer = SteadyTimeSeconds();
 }
 
 void VideoPlayerComponent::SetMuted(bool enabled)
@@ -4020,6 +3979,11 @@ void VideoPlayerComponent::WaitUntilFinished()
 bool VideoPlayerComponent::operator!()
 {
 	return !player;
+}
+
+double VideoPlayerComponent::GetAudioPlaybackTime() const
+{
+	return player ? GetClock(player->vs.audclk) : NAN;
 }
 
 int64_t VideoPlayerComponent::GetLastAudioTimestamp() const

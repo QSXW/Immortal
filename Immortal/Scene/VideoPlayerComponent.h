@@ -77,12 +77,9 @@ struct VideoPlayerComponent : public IObject, public Component
 
     Picture GetLivePicture();
 
-
+    Picture GetLivePicture(bool previewKeyframe);
 
     Picture GetTimelinePicture(int64_t pts, Rational timebase);
-
-
-
 
     Picture GetExportPicture(int64_t pts, Rational timebase);
 
@@ -155,6 +152,8 @@ struct VideoPlayerComponent : public IObject, public Component
 
     int64_t GetLastAudioTimestamp() const;
 
+    double GetAudioPlaybackTime() const;
+
     Rational GetAudioTimebase() const;
 
     bool operator !();
@@ -165,7 +164,6 @@ struct VideoPlayerComponent : public IObject, public Component
 
     /// Pull mixed audio samples directly (used by Montage's `AudioMixer`).
     /// Only meaningful when the player was opened with `StreamEnabledFlags::AudioMixerMode`.
-
     uint32_t PullAudio(uint8_t *data, uint32_t samples);
 
     /// Configure the desired output audio spec (sample rate, channels, format).

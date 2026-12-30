@@ -30,8 +30,9 @@ enum class FfplayAvSyncType
 
 struct FfplayClock
 {
+	mutable std::mutex mutex;
 	double             pts         = NAN;
-	double             ptsDrift    = 0.0;
+	double             validUntil  = INFINITY;
 	double             lastUpdated = 0.0;
 	double             speed       = 1.0;
 	int                serial      = -1;
@@ -94,9 +95,10 @@ struct FfplayPacketQueue
 		const size_t bc = std::max(size_t(1), pkt.GetSize());
 		std::unique_lock<std::mutex> lk(mutex);
 		const int tag = expectedSerial;
+		const size_t availableBeforeInsert = std::max(maxBytes, bc) - bc;
 		while (!abortRequest.load()
 		    && tag == serial.load(std::memory_order_relaxed)
-		    && !(nbPackets < maxPackets && sizeBytes + bc <= maxBytes))
+		    && (nbPackets >= maxPackets || sizeBytes > availableBeforeInsert))
 		{
 			cond.wait_for(lk, std::chrono::milliseconds(10));
 		}
@@ -142,6 +144,12 @@ struct FfplayPacketQueue
 		return packets.size();
 	}
 
+	bool AtCapacity(int maxPackets, size_t maxBytes) const
+	{
+		std::lock_guard<std::mutex> lk(mutex);
+		return nbPackets >= maxPackets || sizeBytes >= maxBytes;
+	}
+
 	int SerialSnapshot() const
 	{
 		return serial.load(std::memory_order_relaxed);
@@ -173,7 +181,7 @@ struct FfplayVideoState
 
 	double audioClock       = NAN;
 	int    audioClockSerial = -1;
-	int    audioHwBufSize   = 0;
+	std::atomic<int> audioHwBufSize{ 0 };
 
 	double audioDiffCum       = 0.0;
 	double audioDiffAvgCoef   = 0.0;
