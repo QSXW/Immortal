@@ -28,6 +28,7 @@ extern "C" {
 #include <libavutil/display.h>
 #include <libavutil/dict.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/samplefmt.h>
@@ -3183,14 +3184,6 @@ CodecError FFCodec::DecodeSubtitleCue(const CodedFrame &codedFrame, SubtitleCue 
 	return cue ? CodecError::Success : CodecError::Again;
 }
 
-void ReleasePicture(void *opaque, uint8_t *data)
-{
-    {
-		Ref<IObject> object;
-		object.Attach(opaque);
-    }
-}
-
 class AVFrameWrapper
 {
 public:
@@ -3372,12 +3365,6 @@ CodecError FFCodec::SendAudioFifo(bool final)
     return CodecError::Success;
 }
 
-void FreeIcc(void *opaque, uint8_t *data)
-{
-	std::vector<uint8_t> *icc = (std::vector<uint8_t> *) opaque;
-	delete icc;
-}
-
 CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 {
 	char err[64] = {};
@@ -3385,28 +3372,28 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 
     if (handle->codec_type == AVMEDIA_TYPE_VIDEO)
     {
-		Picture ref = picture;
-		auto format = CAST(picture.GetFormat());
-        if (format != handle->pix_fmt ||
-			picture.GetWidth()  != handle->width ||
-			picture.GetHeight() != handle->height)
+        const auto format = CAST(picture.GetFormat());
+        const bool convert = format != handle->pix_fmt ||
+            picture.GetWidth() != handle->width || picture.GetHeight() != handle->height;
+
+        if (!convert || frame->format != handle->pix_fmt || frame->width != handle->width ||
+            frame->height != handle->height || !av_frame_is_writable(frame))
         {
-
-
-
-
+            av_frame_unref(frame);
+            frame->format = handle->pix_fmt;
+            frame->width  = handle->width;
+            frame->height = handle->height;
+        }
+        std::unique_ptr<AVFrame, decltype(&av_frame_unref)> releaseInput(
+            convert ? nullptr : frame, av_frame_unref);
+        if (convert)
+        {
             scaler.Init(picture.GetWidth(), picture.GetHeight(), picture.GetFormat(),
                 handle->width, handle->height, CAST(handle->pix_fmt), Filter::Bilinear);
             if (!scaler)
                 return CodecError::OutOfMemory;
-            if (!this->picture || this->picture.GetWidth() != handle->width ||
-                this->picture.GetHeight() != handle->height ||
-                this->picture.GetFormat() != CAST(handle->pix_fmt))
-            {
-                this->picture = Picture{ handle->width, handle->height, CAST(handle->pix_fmt), true };
-            }
-
-
+            if (!frame->buf[0] && av_frame_get_buffer(frame, 0) < 0)
+                return CodecError::OutOfMemory;
 
             const AVPixFmtDescriptor *sourceDescriptor = av_pix_fmt_desc_get(format);
             const bool sourceFullRange = (sourceDescriptor && (sourceDescriptor->flags & AV_PIX_FMT_FLAG_RGB)) ||
@@ -3418,53 +3405,50 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
                 outputSpace = ColorSpace::BT2020;
             scaler.ConfigureColorConversion(outputSpace, sourceFullRange, handle->color_range == AVCOL_RANGE_JPEG);
 
-			CodecError ret = scaler.Scale(this->picture, picture);
-			if (ret != CodecError::Success)
-			{
-				CLOG_ERROR("Failed to scale picture");
-				return ret;
-			}
-			ref = this->picture;
+            const auto result = scaler.Scale(picture.GetConstDataArray(),
+                reinterpret_cast<const int *>(picture.GetStrideArray()), 0, picture.GetHeight(),
+                frame->data, frame->linesize);
+            if (result != CodecError::Success)
+            {
+                CLOG_ERROR("Failed to scale picture");
+                return result;
+            }
         }
-        else if (picture.GetWidth() != handle->width || picture.GetHeight() != handle->height)
+        else
         {
-			if (!this->picture)
-			{
-				this->picture = Picture{handle->width, handle->height, CAST(handle->pix_fmt), true};
-			}
+            ptrdiff_t strides[4] = {};
+            size_t sizes[4] = {};
+            int minimum[4] = {};
+            if (av_image_fill_linesizes(minimum, format, frame->width) < 0)
+                return CodecError::UnsupportFormat;
+            for (int i = 0; i < 4; ++i)
+            {
+                strides[i] = picture.GetStride(i);
+                if (strides[i] < minimum[i] || strides[i] > INT_MAX)
+                    return CodecError::InvalidArguments;
+            }
+            if (av_image_fill_plane_sizes(sizes, format, frame->height, strides) < 0)
+                return CodecError::InvalidArguments;
 
-            BicubicConvolutionInterpolate(this->picture, picture);
-            ref = this->picture;
+            auto releasePlane = [](void *opaque, uint8_t *) {
+                Ref<SharedPictureData> owner;
+                owner.Attach(opaque);
+            };
+            for (int i = 0; i < 4 && sizes[i]; ++i)
+            {
+                if (!picture.GetData(i))
+                    return CodecError::InvalidArguments;
+                frame->data[i] = picture.GetData(i);
+                frame->linesize[i] = static_cast<int>(strides[i]);
+                Ref<SharedPictureData> owner{ static_cast<SharedPictureData *>(picture.GetIObject()) };
+                frame->buf[i] = av_buffer_create(frame->data[i], sizes[i], releasePlane, owner.Get(), 0);
+                if (!frame->buf[i])
+                    return CodecError::OutOfMemory;
+                owner.Detach();
+            }
         }
-
-		auto wrapper = AVFrameWrapper();
-		AVFrame *frame = wrapper;
-		if (!frame)
-		{
-			CLOG_ERROR("Failed to allocate frame!");
-			return CodecError::OutOfMemory;
-		}
-
-		auto object = picture.GetIObject();
-		object->AddRef();
-		AVBufferRef *buf = av_buffer_create((uint8_t *)&object, sizeof(object), ReleasePicture, object, 0);
-		if (!buf)
-		{
-			CLOG_ERROR("Failed to allocate buffer ref");
-			return CodecError::OutOfMemory;
-		}
-		frame->buf[0] = buf;
-
-		for (int i = 0; ref.GetData(i); i++)
-		{
-			frame->data[i]     = ref.GetData(i);
-			frame->linesize[i] = ref.GetStride(i);
-		}
-
-		frame->pts    = picture.GetTimestamp();
-		frame->format = handle->pix_fmt;
-		frame->width  = ref.GetWidth();
-		frame->height = ref.GetHeight();
+        frame->pts = picture.GetTimestamp();
+        frame->sample_aspect_ratio = { 0, 1 };
         if (IsValidSampleAspectRatio(picture.GetSampleAspectRatio()))
         {
 			frame->sample_aspect_ratio = AVRational{ (int)picture.GetSampleAspectRatio().numerator, (int)picture.GetSampleAspectRatio().denominator };
@@ -3482,15 +3466,15 @@ CodecError FFCodec::Encode(const Picture &picture, CodedFrame &codedFrame)
 			frame->pts = av_rescale_q(frame->pts, av_inv_q(handle->framerate), handle->time_base);
 		}
 
-		auto icc = picture.GetProperty<ICCProfileProperty>();
-		if (icc)
-		{
-			std::vector<uint8_t> *profile = new std::vector<uint8_t>;
-			*profile = icc->profile;
-			AVBufferRef *buf = av_buffer_create(profile->data(), profile->size(), FreeIcc, profile, 0);
-			av_frame_side_data_add(&frame->side_data, &frame->nb_side_data, AV_FRAME_DATA_ICC_PROFILE, &buf, 0);
-			av_buffer_unref(&buf);
-		}
+        av_frame_remove_side_data(frame, AV_FRAME_DATA_ICC_PROFILE);
+        auto icc = picture.GetProperty<ICCProfileProperty>();
+        if (icc && !icc->profile.empty())
+        {
+            auto *side = av_frame_new_side_data(frame, AV_FRAME_DATA_ICC_PROFILE, icc->profile.size());
+            if (!side)
+                return CodecError::OutOfMemory;
+            std::memcpy(side->data, icc->profile.data(), icc->profile.size());
+        }
 
         return EncodeFrame(frame);
 	}
