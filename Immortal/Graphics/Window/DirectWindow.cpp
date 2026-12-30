@@ -114,14 +114,14 @@ static HRESULT SetDwmCornerPreference(HWND hwnd, DWORD pref)
 	return fn(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
 }
 
-static void ApplyImmortalWindowRounding(HWND hwnd, bool borderless, bool exclusiveFullscreen)
+static void ApplyImmortalWindowRounding(HWND hwnd, bool borderless, bool fullscreen)
 {
 	if (!hwnd)
 	{
 		return;
 	}
 
-	if (exclusiveFullscreen)
+	if (fullscreen)
 	{
 		(void)SetDwmCornerPreference(hwnd, 1u);
 		::SetWindowRgn(hwnd, nullptr, TRUE);
@@ -616,6 +616,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_NCHITTEST:
         {
             DirectWindow *dw = (DirectWindow *)::GetWindowLongPtrW(hWnd, GWLP_USERDATA);
+            if (dw && dw->IsFullscreen())
+            {
+                return HTCLIENT;
+            }
             if (dw && dw->IsBorderless())
             {
                 return HitTestBorderlessFrame(hWnd, lParam);
@@ -626,7 +630,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_GETMINMAXINFO:
         {
             DirectWindow *dw = (DirectWindow *)::GetWindowLongPtrW(hWnd, GWLP_USERDATA);
-            if (dw && dw->IsBorderless())
+            if (dw && dw->IsBorderless() && !dw->IsFullscreen())
             {
                 MINMAXINFO *mmi = (MINMAXINFO *)lParam;
                 HMONITOR mon = ::MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
@@ -696,14 +700,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			KeyCode keyCode = KeyCode::Terminator;
             if (wParam == VK_CONTROL)
             {
-				if (IsVirtualKeyDown(VK_LCONTROL) == down)
-                {
-					keyCode = KeyCode::LeftControl;
-                }
-				if (IsVirtualKeyDown(VK_RCONTROL) == down)
-				{
-					keyCode = KeyCode::RightControl;
-                }
+                keyCode = (lParam & (1L << 24)) ? KeyCode::RightControl : KeyCode::LeftControl;
             }
             else if (wParam == VK_SHIFT)
             {
@@ -868,7 +865,6 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         case WM_CLOSE:
         {
-
             WindowCloseEvent closeEvent;
             DirectWindow::EventDispatcher(closeEvent);
             return 0;
@@ -925,7 +921,7 @@ DirectWindow::DirectWindow(Anonymous handle) :
     handle{ (HWND)handle },
     owned{},
     fullscreen{ false },
-    zoomedBeforeExclusiveFullscreen{ false },
+    zoomedBeforeFullscreen{ false },
     windowedStyle{ 0 },
     windowedExStyle{ 0 },
     windowedPlacement{},
@@ -942,7 +938,7 @@ DirectWindow::DirectWindow(const std::string &title, uint32_t width, uint32_t he
     handle{},
     owned{ true },
     fullscreen{ false },
-    zoomedBeforeExclusiveFullscreen{ false },
+    zoomedBeforeFullscreen{ false },
     windowedStyle{ 0 },
     windowedExStyle{ 0 },
     windowedPlacement{},
@@ -1009,7 +1005,7 @@ void DirectWindow::SetFullscreen(bool value)
 
     if (value)
     {
-        zoomedBeforeExclusiveFullscreen = (::IsZoomed(handle) != FALSE);
+        zoomedBeforeFullscreen = (::IsZoomed(handle) != FALSE);
         CacheWindowedState();
 
         HMONITOR monitor = ::MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
@@ -1022,26 +1018,27 @@ void DirectWindow::SetFullscreen(bool value)
 
         LONG_PTR style = ::GetWindowLongPtrW(handle, GWL_STYLE);
         LONG_PTR exStyle = ::GetWindowLongPtrW(handle, GWL_EXSTYLE);
-        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);
-        exStyle &= ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE);
+        style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_MAXIMIZE | WS_MINIMIZE);
+        exStyle &= ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST);
 
+        fullscreen = true;
         ::SetWindowLongPtrW(handle, GWL_STYLE, style | WS_POPUP);
         ::SetWindowLongPtrW(handle, GWL_EXSTYLE, exStyle);
         ::SetWindowPos(
             handle,
-            HWND_TOPMOST,
+            HWND_NOTOPMOST,
             monitorInfo.rcMonitor.left,
             monitorInfo.rcMonitor.top,
             monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left,
             monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top,
             SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-        fullscreen = true;
 		ApplyImmortalWindowRounding(handle, borderless, true);
     }
     else
     {
-        const bool restoreZoomed = zoomedBeforeExclusiveFullscreen;
-        zoomedBeforeExclusiveFullscreen = false;
+        const bool restoreZoomed = zoomedBeforeFullscreen;
+        zoomedBeforeFullscreen = false;
+        fullscreen = false;
 
         ::SetWindowLongPtrW(handle, GWL_STYLE, windowedStyle);
         ::SetWindowLongPtrW(handle, GWL_EXSTYLE, windowedExStyle);
@@ -1081,7 +1078,6 @@ void DirectWindow::SetFullscreen(bool value)
                 }
             }
         }
-        fullscreen = false;
 		ApplyImmortalWindowRounding(handle, borderless, false);
     }
 }

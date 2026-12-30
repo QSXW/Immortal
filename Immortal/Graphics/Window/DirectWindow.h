@@ -76,7 +76,7 @@ protected:
 
     bool fullscreen;
 
-	bool zoomedBeforeExclusiveFullscreen = false;
+	bool zoomedBeforeFullscreen = false;
 
     DWORD windowedStyle;
 

@@ -59,6 +59,12 @@ protected:
 
     bool fullscreen;
 
+    bool windowedDecorated = true;
+
+    bool windowedFloating = false;
+
+    bool windowedMaximized = false;
+
     int windowedX;
 
     int windowedY;

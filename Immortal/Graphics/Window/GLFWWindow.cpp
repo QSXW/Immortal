@@ -333,6 +333,27 @@ void GLFWWindow::SetFullscreen(bool value)
         glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
 
         GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+        int monitorCount = 0;
+        GLFWmonitor **monitors = glfwGetMonitors(&monitorCount);
+        int64_t largestOverlap = 0;
+        for (int i = 0; i < monitorCount; ++i)
+        {
+            const GLFWvidmode *candidateMode = glfwGetVideoMode(monitors[i]);
+            if (!candidateMode)
+            {
+                continue;
+            }
+            int x, y;
+            glfwGetMonitorPos(monitors[i], &x, &y);
+            const int overlapWidth = std::max(0, std::min(windowedX + windowedWidth, x + candidateMode->width) - std::max(windowedX, x));
+            const int overlapHeight = std::max(0, std::min(windowedY + windowedHeight, y + candidateMode->height) - std::max(windowedY, y));
+            const int64_t overlap = int64_t(overlapWidth) * overlapHeight;
+            if (overlap > largestOverlap)
+            {
+                largestOverlap = overlap;
+                monitor = monitors[i];
+            }
+        }
         if (!monitor)
         {
             return;
@@ -343,15 +364,35 @@ void GLFWWindow::SetFullscreen(bool value)
             return;
         }
 
-        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+        int monitorX, monitorY;
+        glfwGetMonitorPos(monitor, &monitorX, &monitorY);
+        windowedDecorated = glfwGetWindowAttrib(window, GLFW_DECORATED) == GLFW_TRUE;
+        windowedFloating = glfwGetWindowAttrib(window, GLFW_FLOATING) == GLFW_TRUE;
+        windowedMaximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE;
+        if (windowedMaximized)
+        {
+            glfwRestoreWindow(window);
+            glfwGetWindowPos(window, &windowedX, &windowedY);
+            glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+        }
+
         fullscreen = true;
+        glfwSetWindowAttrib(window, GLFW_FLOATING, GLFW_FALSE);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowMonitor(window, nullptr, monitorX, monitorY, mode->width, mode->height, GLFW_DONT_CARE);
     }
     else
     {
         const int width  = windowedWidth  > 0 ? windowedWidth  : 1280;
         const int height = windowedHeight > 0 ? windowedHeight : 720;
-        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, width, height, GLFW_DONT_CARE);
         fullscreen = false;
+        glfwSetWindowAttrib(window, GLFW_DECORATED, windowedDecorated ? GLFW_TRUE : GLFW_FALSE);
+        glfwSetWindowAttrib(window, GLFW_FLOATING, windowedFloating ? GLFW_TRUE : GLFW_FALSE);
+        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, width, height, GLFW_DONT_CARE);
+        if (windowedMaximized)
+        {
+            glfwMaximizeWindow(window);
+        }
     }
 }
 

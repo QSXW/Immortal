@@ -65,7 +65,7 @@ Swapchain::Swapchain(Device *device, Queue *queue, HWND hWnd, const DXGI_SWAP_CH
 #endif
     CreateRenderTarget();
 
-    DX_CHECK(dxgiFactory->MakeWindowAssociation(hWnd, DXGI_MWA_NO_ALT_ENTER));
+    DX_CHECK(dxgiFactory->MakeWindowAssociation(hWnd, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER));
 }
 
 Swapchain::~Swapchain()

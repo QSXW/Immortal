@@ -42,11 +42,12 @@ Swapchain::Swapchain(Device *device, Window *window, Format format, uint32_t buf
         .OutputWindow = (HWND)window->GetBackendHandle(),
         .Windowed     = true,
         .SwapEffect   = DXGI_SWAP_EFFECT_FLIP_DISCARD,
-        .Flags        = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH,
+        .Flags        = 0,
     };
 
     auto dxgiFactory = device->GetDXGIFactory();
     Check(dxgiFactory->CreateSwapChain((ID3D11Device5 *) *device, &desc, &handle));
+    Check(dxgiFactory->MakeWindowAssociation(desc.OutputWindow, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER));
 
     CreateRenderTarget();
 }

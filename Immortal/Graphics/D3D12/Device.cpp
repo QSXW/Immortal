@@ -267,7 +267,7 @@ SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Form
 	    .Scaling     = DXGI_SCALING_STRETCH,
 	    .SwapEffect  = DXGI_SWAP_EFFECT_FLIP_DISCARD,
 	    .AlphaMode   = DXGI_ALPHA_MODE_UNSPECIFIED,
-	    .Flags       = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH,
+	    .Flags       = 0,
 	};
 
 	if (hdrEnabled)
@@ -519,8 +519,6 @@ Pipeline *Device::GetPipeline(const std::string &name)
 	URef<Pipeline> pipeline = new ComputePipeline{ this, shader };
 
 	std::unique_lock lock{ pipelineMutex };
-
-
 	auto [it, inserted] = pipelines.try_emplace(name, std::move(pipeline));
 	return it->second;
 }

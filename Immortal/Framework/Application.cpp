@@ -425,15 +425,20 @@ void Application::OnRender()
 
     if (pendingWindowFullscreen && window)
     {
-        if (queue)
+        const bool borderlessTransition = device &&
+            (device->GetBackendAPI() == BackendAPI::D3D11 || device->GetBackendAPI() == BackendAPI::D3D12);
+        if (queue && !borderlessTransition)
         {
             queue->WaitIdle(0xffffffff);
         }
         window->SetFullscreen(pendingWindowFullscreenState);
         pendingWindowFullscreen = false;
         fullscreenTransitionNeedsClear = true;
-        rendering = false;
-        return;
+        if (!borderlessTransition)
+        {
+            rendering = false;
+            return;
+        }
     }
 
 	uint64_t syncValue = gpuEvent->GetSyncPoint() + 1;
@@ -467,11 +472,20 @@ void Application::OnRender()
 
 		if (pendingWindowResize)
 		{
-			queue->WaitIdle(0xffffffff);
-			swapchain->Resize(pendingWindowResizeWidth, pendingWindowResizeHeight);
+			bool resize = true;
+			if (fullscreenTransitionNeedsClear &&
+			    (device->GetBackendAPI() == BackendAPI::D3D11 || device->GetBackendAPI() == BackendAPI::D3D12))
+			{
+				const auto *color = swapchain->GetCurrentRenderTarget()->GetColorAttachment(0);
+				resize = color->GetWidth() != pendingWindowResizeWidth || color->GetHeight() != pendingWindowResizeHeight;
+			}
 			pendingWindowResize = false;
-			RefreshUiCompositeTargets();
-			refreshUiTargets = false;
+			if (resize)
+			{
+				queue->WaitIdle(0xffffffff);
+				swapchain->Resize(pendingWindowResizeWidth, pendingWindowResizeHeight);
+				refreshUiTargets = true;
+			}
 		}
 		if (refreshUiTargets)
 		{
