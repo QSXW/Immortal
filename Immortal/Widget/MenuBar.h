@@ -21,7 +21,6 @@ struct MenuItem
 	MenuItemType type;
 
 	std::vector<MenuItem> nextItems;
-
 	std::function<bool()> isEnabled;
 };
 
@@ -79,6 +78,8 @@ public:
 	virtual bool Draw() override;
 
 	virtual bool OnEvent(Event &event) override;
+
+	static bool DrawRightSideButton(const char *label, float &rightEdge, float rowHeight);
 
 	bool IsMenuOpen() const
 	{

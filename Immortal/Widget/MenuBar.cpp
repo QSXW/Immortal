@@ -36,9 +36,15 @@ constexpr ImU32 kMenuBottomBorderCol = IM_COL32(255, 255, 255, 14);
 constexpr ImU32 kMenuPopupShadowStartCol = IM_COL32(0, 0, 0, 58);
 constexpr ImU32 kMenuPopupShadowEndCol = IM_COL32(0, 0, 0, 0);
 constexpr ImU32 kMenuShortcutTextCol = IM_COL32(174, 178, 186, 255);
-constexpr ImU32 kPerformanceChipBgCol = IM_COL32(255, 255, 255, 9);
-constexpr ImU32 kPerformanceChipBorderCol = IM_COL32(255, 255, 255, 15);
-constexpr ImU32 kPerformanceTextCol = IM_COL32(166, 171, 181, 235);
+constexpr float kRightSideChipRounding = 6.0f;
+constexpr ImU32 kRightSideChipBgCol = IM_COL32(255, 255, 255, 9);
+constexpr ImU32 kRightSideChipBorderCol = IM_COL32(255, 255, 255, 15);
+constexpr ImU32 kRightSideChipTextCol = IM_COL32(166, 171, 181, 235);
+
+static float RightSideChipHeight(float rowHeight)
+{
+	return std::min(24.0f, rowHeight - 6.0f);
+}
 
 static ImU32 MultiplyAlpha(ImU32 color, float alpha)
 {
@@ -138,7 +144,7 @@ static void DrawMenuBarPerformanceStatus(
 	}
 
 	const ImVec2 textSize = ImGui::CalcTextSize(statusText);
-	const float chipHeight = std::min(24.0f, reservedRegion.GetHeight() - 6.0f);
+	const float chipHeight = RightSideChipHeight(reservedRegion.GetHeight());
 	const float chipWidth = textSize.x + 34.0f;
 	const float chipLeft = rightEdge - chipWidth;
 	if (chipHeight <= 0.0f || chipLeft < leftLimit)
@@ -148,13 +154,13 @@ static void DrawMenuBarPerformanceStatus(
 
 	const float chipTop = reservedRegion.Min.y + (reservedRegion.GetHeight() - chipHeight) * 0.5f;
 	const ImRect chipRect{ ImVec2{ chipLeft, chipTop }, ImVec2{ rightEdge, chipTop + chipHeight } };
-	drawList->AddRectFilled(chipRect.Min, chipRect.Max, kPerformanceChipBgCol, 6.0f);
-	drawList->AddRect(chipRect.Min, chipRect.Max, kPerformanceChipBorderCol, 6.0f, 0, 1.0f);
+	drawList->AddRectFilled(chipRect.Min, chipRect.Max, kRightSideChipBgCol, kRightSideChipRounding);
+	drawList->AddRect(chipRect.Min, chipRect.Max, kRightSideChipBorderCol, kRightSideChipRounding, 0, 1.0f);
 	const ImVec2 dotCenter{ chipRect.Min.x + 12.0f, chipRect.GetCenter().y };
 	drawList->AddCircleFilled(dotCenter, 2.5f, accentColor, 12);
 	drawList->AddText(
 		ImVec2{ chipRect.Min.x + 20.0f, chipRect.Min.y + (chipHeight - textSize.y) * 0.5f },
-		kPerformanceTextCol,
+		kRightSideChipTextCol,
 		statusText);
 	rightEdge = chipRect.Min.x - 8.0f;
 }
@@ -433,6 +439,46 @@ WMenuBar::WMenuBar(Widget *parent) :
 	spacing{}
 {
 
+}
+
+bool WMenuBar::DrawRightSideButton(const char *label, float &rightEdge, float rowHeight)
+{
+	const ImVec2 cursor = ImGui::GetCursorPos();
+	const ImVec2 textSize = ImGui::CalcTextSize(label);
+	constexpr float gap = 8.0f;
+	const float height = RightSideChipHeight(rowHeight);
+	const float width = std::min(textSize.x + 24.0f, rightEdge - cursor.x - gap);
+	if (width <= 0.0f || height <= 0.0f)
+	{
+		return false;
+	}
+
+	const float left = rightEdge - width;
+	ImGui::SetCursorPos({ left, cursor.y + (rowHeight - height) * 0.5f });
+	StyleColorStack<uint32_t> colors{
+		{ ImGuiCol_Button, kRightSideChipBgCol },
+		{ ImGuiCol_ButtonHovered, IM_COL32(255, 255, 255, 16) },
+		{ ImGuiCol_ButtonActive, IM_COL32(255, 255, 255, 23) },
+		{ ImGuiCol_Border, kRightSideChipBorderCol },
+		{ ImGuiCol_BorderShadow, IM_COL32(0, 0, 0, 0) },
+		{ ImGuiCol_Text, kRightSideChipTextCol },
+	};
+	StyleVarStack<float> geometry{
+		{ ImGuiStyleVar_FrameRounding, kRightSideChipRounding },
+		{ ImGuiStyleVar_FrameBorderSize, 1.0f },
+		{ ImGuiStyleVar_FrameShadowSize, 0.0f },
+	};
+	StyleVarStack<ImVec2> spacing{
+		{ ImGuiStyleVar_FramePadding, ImVec2{ 8.0f, 0.0f } },
+	};
+	const bool pressed = ImGui::Button(label, { width, height });
+	if (width < textSize.x + 16.0f && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+	{
+		ImGui::SetTooltip("%s", label);
+	}
+	ImGui::SetCursorPos(cursor);
+	rightEdge = left - gap;
+	return pressed;
 }
 
 bool WMenuBar::Draw()
