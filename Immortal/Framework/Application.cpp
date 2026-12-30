@@ -115,6 +115,8 @@ Application::Application(
 
 Application::~Application()
 {
+	closeRequestHandler = {};
+	standbyHandler = {};
 	const auto logShutdownStage = [this](const char *stage) {
 		if (headless)
 		{
@@ -656,6 +658,11 @@ void Application::Run()
 
     while (runtime.running)
     {
+        if (standbyHandler && standbyHandler())
+        {
+            window->ProcessEvents();
+            continue;
+        }
 		if (headless)
 		{
 			std::this_thread::sleep_until(nextHeadlessFrame);

@@ -51,6 +51,7 @@ public:
     virtual void Close();
 
     void SetCloseRequestHandler(std::function<bool()> handler) { closeRequestHandler = std::move(handler); }
+    void SetStandbyHandler(std::function<bool()> handler) { standbyHandler = std::move(handler); }
 
     void OnEvent(Event &e);
 
@@ -207,6 +208,7 @@ private:
 
     LayerStack layerStack;
     std::function<bool()> closeRequestHandler;
+    std::function<bool()> standbyHandler;
 
     URef<GuiLayer> gui;
 
