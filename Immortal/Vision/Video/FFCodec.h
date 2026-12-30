@@ -169,6 +169,8 @@ public:
 
     virtual CodecError GetPicture(Picture &picture) override;
 
+    CodecError ReceivePicture(Picture &picture, bool keepRgb48);
+
     virtual CodecError Encode(const Picture &picture, CodedFrame &codedFrame) override;
 
     virtual CodedFrame GetCodedFrame() const override;

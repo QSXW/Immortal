@@ -1,5 +1,15 @@
 #include "Jxl.h"
 #include "Graphics/Types.h"
+#include <ImmortalConfig.h>
+
+#if HAVE_FFMPEG && !HAVE_JXL
+#include "FileSystem/Stream.h"
+#include "Vision/Video/FFCodec.h"
+#include <memory>
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
+#endif
 
 #if HAVE_JXL
 #include <jxl/decode.h>
@@ -13,6 +23,46 @@ namespace Immortal
 {
 namespace Vision
 {
+
+#if HAVE_FFMPEG && !HAVE_JXL
+bool JxlUploadAvailable() noexcept { return true; }
+
+CodecError ReadJxlForUpload(Stream &stream, Picture &picture, const std::function<bool()> &cancelled)
+{
+    picture = {};
+    if (!stream.Readable()) return CodecError::FailedToOpenFile;
+    if (cancelled && cancelled()) return CodecError::Again;
+    const auto bytes = stream.GetSize();
+    if (!bytes || bytes > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) return CodecError::CorruptedBitstream;
+
+    auto release = [](AVPacket *packet) { av_packet_free(&packet); };
+    std::unique_ptr<AVPacket, decltype(release)> packet{av_packet_alloc(), release};
+    if (!packet || av_new_packet(packet.get(), int(bytes)) < 0) return CodecError::OutOfMemory;
+#ifdef _WIN32
+    if (stream.Read(packet->data, bytes) != bytes) return CodecError::CorruptedBitstream;
+#else
+    if (stream.Read(packet->data, 1, bytes) != bytes) return CodecError::CorruptedBitstream;
+#endif
+    if (cancelled && cancelled()) return CodecError::Again;
+    FFCodec decoder{CodecId::JPEGXL};
+    if (!decoder.GetHandle()) return CodecError::ExternalFailed;
+    packet->pts = 0;
+    auto status = decoder.Decode(CodedFrame{packet.get()});
+    if (status != CodecError::Success) return status;
+    packet.reset();
+    if (cancelled && cancelled()) return CodecError::Again;
+    avcodec_send_packet(decoder.GetHandle(), nullptr);
+    status = decoder.ReceivePicture(picture, true);
+    if (status == CodecError::Success && picture) picture.SetTimebase({0, 1});
+    return status;
+}
+#else
+bool JxlUploadAvailable() noexcept { return false; }
+CodecError ReadJxlForUpload(Stream &, Picture &, const std::function<bool()> &)
+{
+    return CodecError::UnsupportFormat;
+}
+#endif
 
 #if HAVE_JXL
 class JxlDecoderWrapper

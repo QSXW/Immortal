@@ -2461,6 +2461,11 @@ CodecError FFCodec::Decode(const CodedFrame &codedFrame)
 
 CodecError FFCodec::GetPicture(Picture &picture)
 {
+    return ReceivePicture(picture, false);
+}
+
+CodecError FFCodec::ReceivePicture(Picture &picture, bool keepRgb48)
+{
     if (!handle || !frame)
     {
         return CodecError::FailedToOpenFile;
@@ -2540,6 +2545,8 @@ CodecError FFCodec::GetPicture(Picture &picture)
         const AVPixelFormat framePixelFormat = (AVPixelFormat)ref->format;
         const AVPixelFormat pixelFormat = FFHardwareContext::GetFrameSoftwareFormat(ref);
         format = CAST(pixelFormat);
+        if (keepRgb48 && pixelFormat == AV_PIX_FMT_RGB48 && !directDeviceFrame)
+            format = Format::R16G16B16_UNORM;
 
         const bool directFloat32Rgb =
             IsBigEndianFloat32RgbFormat(framePixelFormat) ||
@@ -2656,7 +2663,6 @@ CodecError FFCodec::GetPicture(Picture &picture)
 					? transferCharacteristic
 					: frameTransfer);
 			CopyHDRFrameSideData(frame, picture);
-
             const AVFrameSideData *iccData = av_frame_get_side_data(frame, AV_FRAME_DATA_ICC_PROFILE);
             if (iccData && iccData->data && iccData->size > 0 && iccData->size <= 64u * 1024u * 1024u)
             {
@@ -3291,7 +3297,8 @@ CodecError FFCodec::EncodeFrame(AVFrame *frame)
 Picture FFCodec::ScaleToSupportFormat(AVFrame *frame)
 {
 	Picture picture{};
-	AVPixelFormat dstFormat = frame->format == AV_PIX_FMT_XV36 ? AV_PIX_FMT_YUV444P10 : AV_PIX_FMT_NV12;
+    AVPixelFormat dstFormat = frame->format == AV_PIX_FMT_RGB48 && handle->codec_id == AV_CODEC_ID_JPEGXL
+        ? AV_PIX_FMT_RGBA64 : frame->format == AV_PIX_FMT_XV36 ? AV_PIX_FMT_YUV444P10 : AV_PIX_FMT_NV12;
 	picture = Picture{frame->width, frame->height, CAST(dstFormat), true};
 	scaler.Init(frame->width, frame->height, frame->format, picture.GetWidth(), picture.GetHeight(), (int)dstFormat, SWS_BILINEAR);
 

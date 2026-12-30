@@ -2,11 +2,16 @@
 
 #include <cstdint>
 #include "Vision/Codec.h"
+#include <functional>
 
 namespace Immortal
 {
+class Stream;
 namespace Vision
 {
+
+bool JxlUploadAvailable() noexcept;
+CodecError ReadJxlForUpload(Stream &stream, Picture &picture, const std::function<bool()> &cancelled = {});
 
 class JxlCodec : public Interface::Codec
 {
