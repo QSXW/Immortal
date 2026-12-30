@@ -26,6 +26,8 @@ public:
 
     Shader(Device *device, const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint);
 
+    Shader(Device *device, ShaderStage stage, const uint8_t *binary, uint32_t size);
+
     virtual ~Shader() override;
 
     void Load(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint);

@@ -10,6 +10,7 @@
 #include "PipelineLayout.h"
 #include "Descriptor.h"
 #include "DescriptorPool.h"
+#include "DescriptorHeap.h"
 #include "Barrier.h"
 #include "Handle.h"
 
@@ -69,6 +70,21 @@ public:
 		bindPoint = value;
     }
 
+    const std::vector<VkDescriptorType> &GetDescriptorTypes() const
+    {
+		return bindDescriptorTypes;
+    }
+
+    const std::vector<VkDescriptorSetLayoutBinding> &GetDescriptorBindings() const
+    {
+        return descriptorBindings;
+    }
+
+    bool UsesDescriptorHeap() const { return usesDescriptorHeap; }
+    uint32_t GetHeapDescriptorCount(bool sampler) const { return heapDescriptorCounts[sampler]; }
+    uint32_t GetHeapPushOffset() const { return heapPushOffset; }
+    const std::vector<uint32_t> &GetHeapDescriptorIndices() const { return heapDescriptorIndices; }
+
     void Swap(Pipeline &other)
     {
 		Handle::Swap(other);
@@ -77,9 +93,25 @@ public:
 		std::swap(pipelineLayout,      other.pipelineLayout     );
 		std::swap(descriptorSetLayout, other.descriptorSetLayout);
 		std::swap(bindPoint,           other.bindPoint          );
+		std::swap(bindDescriptorTypes, other.bindDescriptorTypes);
+        std::swap(descriptorBindings, other.descriptorBindings);
+        std::swap(usesDescriptorHeap, other.usesDescriptorHeap);
+        std::swap(heapDescriptorCounts, other.heapDescriptorCounts);
+        std::swap(heapDescriptorIndices, other.heapDescriptorIndices);
+        std::swap(heapMappings, other.heapMappings);
+        std::swap(heapPushOffset, other.heapPushOffset);
     }
 
 protected:
+    bool ConstructDescriptorHeapLayout(const std::vector<VkDescriptorSetLayoutBinding> &bindings, const std::vector<VkPushConstantRange> &pushConstants);
+    void MapHeapShaderStage(VkPipelineShaderStageCreateInfo &stage, VkShaderDescriptorSetAndBindingMappingInfoEXT &mappingInfo) const;
+
+    bool usesDescriptorHeap = false;
+    std::array<uint32_t, 2> heapDescriptorCounts{};
+    std::vector<uint32_t> heapDescriptorIndices;
+    std::vector<VkDescriptorSetAndBindingMappingEXT> heapMappings;
+    uint32_t heapPushOffset = 0;
+
     Device *device{ nullptr };
 
     VkPipelineCache pipelineCache{VK_NULL_HANDLE};
@@ -90,20 +122,8 @@ protected:
 
     VkPipelineBindPoint bindPoint;
 
-    struct
-    {
-        VkDescriptorSetLayout setLayout;
-
-        VkDescriptorSet set{ VK_NULL_HANDLE };
-
-        DescriptorSetUpdater *setUpdater{ nullptr };
-
-        std::unique_ptr<DescriptorPool> pool;
-
-        std::unordered_map<uint64_t, DescriptorSetPack> packs;
-
-        std::queue<DescriptorSetPack> freePacks;
-    } descriptor;
+    std::vector<VkDescriptorType> bindDescriptorTypes;
+    std::vector<VkDescriptorSetLayoutBinding> descriptorBindings;
 };
 
 class GraphicsPipeline : public Pipeline, public SuperGraphicsPipeline

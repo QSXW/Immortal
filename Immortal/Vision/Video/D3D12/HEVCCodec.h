@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "Core.h"
 #include "Vision/Common/Animator.h"
 #include "Vision/Codec.h"

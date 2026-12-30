@@ -20,7 +20,7 @@ public:
 	D3D11_SWAPPABLE(CommandBuffer)
 
 public:
-	CommandBuffer(Device *device = nullptr);
+	CommandBuffer(Device *device = nullptr, QueueType type = QueueType::Graphics, bool workerCommandBuffer = false);
 
 	virtual ~CommandBuffer() override;
 
@@ -52,7 +52,7 @@ public:
 
 	virtual void PushConstants(ShaderStage stage, const void *pData, uint32_t size, uint32_t offset) override;
 
-	virtual void BeginRenderTarget(SuperRenderTarget *renderTarget, const float *pClearColor) override;
+	virtual void BeginRenderTarget(SuperRenderTarget *renderTarget, const ClearValue *pClearValue) override;
 
 	virtual void EndRenderTarget() override;
 
@@ -76,6 +76,16 @@ public:
 
 	virtual void DispatchRays(const DeviceAddressRegion *rayGenerationShaderRecord, const DeviceAddressRegion *missShaderTable, const DeviceAddressRegion *hitGroupTable, const DeviceAddressRegion *callableShaderTable, uint32_t width, uint32_t height, uint32_t depth) override;
 
+	bool IsDeferred() const
+	{
+		return deferred;
+	}
+
+	ID3D11CommandList *GetRecordedCommandList() const
+	{
+		return commandList.Get();
+	}
+
 public:
 	template <class T>
 	void Submit(T &&command)
@@ -88,10 +98,22 @@ public:
 		NonDispatchableHandle::Swap(other);
 		std::swap(handle,   other.handle  );
 		std::swap(pipeline, other.pipeline);
+		std::swap(contextLockOwned, other.contextLockOwned);
+		std::swap(deferred, other.deferred);
+		std::swap(deferredRecording, other.deferredRecording);
+		std::swap(commandList, other.commandList);
+		std::swap(pushConstantBuffer, other.pushConstantBuffer);
 	}
 
 protected:
 	Pipeline *pipeline;
+
+	// Keep this as a flag instead of a lock object so D3D11_SWAPPABLE remains
+	// valid for command-buffer moves.
+	bool contextLockOwned;
+	bool deferred;
+	bool deferredRecording;
+	ComPtr<ID3D11CommandList> commandList;
 
 	URef<Buffer> pushConstantBuffer;
 };

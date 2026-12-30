@@ -20,7 +20,9 @@ inline VkBufferUsageFlags SelectBufferUsage(Buffer::Type type)
     }
     if (type & (Buffer::Type::Storage | Buffer::Type::Scratch))
     {
-        flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+		         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
+		         VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
     }
     if (type & Buffer::Type::Vertex)
     {
@@ -58,8 +60,8 @@ Buffer::Buffer(Device *device) :
 
 }
 
-Buffer::Buffer(Device *device, Type type, size_t size, const void *data) :
-    Super{ type, size },
+Buffer::Buffer(Device *device, Type type, size_t size, MemoryType memoryType, uint32_t byteStride) :
+    Super{ type, size, memoryType },
     device{ device },
     memory{VK_NULL_HANDLE},
     descriptor{},
@@ -68,15 +70,7 @@ Buffer::Buffer(Device *device, Type type, size_t size, const void *data) :
     persistent{ false }
 {
     ASSERT_ZERO_SIZE_BUFFER(size);
-
-    Construct();
-    if (data)
-    {
-		void *mapped = nullptr;
-		Map(&mapped);
-		memcpy(mapped, data, size);
-		Unmap();
-    }
+	Construct(memoryType, byteStride);
 }
 
 Buffer::~Buffer()
@@ -111,7 +105,7 @@ Anonymous Buffer::GetBackendHandle() const
 	return (void *)handle;
 }
 
-void Buffer::Construct()
+void Buffer::Construct(MemoryType memoryType, uint32_t byteStride)
 {
     VkBufferCreateInfo createInfo{};
     createInfo.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -119,7 +113,7 @@ void Buffer::Construct()
     createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     createInfo.size        = GetSize();
 
-    if (device->IsEnabled(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
+    if (device->IsBufferDeviceAddressEnabled())
     {
         createInfo.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     }
@@ -132,7 +126,12 @@ void Buffer::Construct()
     {
         allocCreateInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
     }
-
+    if (memoryType == MemoryType::Device)
+    {
+		createInfo.usage              |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		allocCreateInfo.usage          = VMA_MEMORY_USAGE_GPU_ONLY;
+		allocCreateInfo.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    }
     Check(device->Create(&createInfo, &allocCreateInfo, &handle, &memory, &allocInfo));
 	descriptor.buffer = handle;
 
@@ -144,15 +143,40 @@ void Buffer::Construct()
 
 void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 {
+	*ppData = nullptr;
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local Vulkan buffer");
+		return;
+	}
+	if (offset > GetSize() || size > GetSize() - offset)
+	{
+		LOG::ERR("Vulkan buffer map range exceeds the allocation");
+		return;
+	}
 	if (!mappedData && !persistent)
 	{
-		vmaMapMemory(device->MemoryAllocator(), memory, (void **) &mappedData);
+		Check(vmaMapMemory(device->MemoryAllocator(), memory, (void **) &mappedData));
 	}
-	*ppData = (uint8_t *)mappedData + offset;
+	if (mappedData)
+	{
+		if (GetType() & Type::TransferDestination)
+		{
+
+
+			Check(vmaInvalidateAllocation(device->MemoryAllocator(), memory, offset, size));
+		}
+		*ppData = mappedData + offset;
+	}
 }
 
 void Buffer::Map()
 {
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local Vulkan buffer");
+		return;
+	}
     if (!mappedData && !persistent)
     {
         device->MapMemory(memory, (void **)&mappedData);
@@ -166,6 +190,11 @@ void Buffer::Unmap()
 		device->UnmapMemory(memory);
         mappedData = nullptr;
     }
+}
+
+void Buffer::SetName(const char *name)
+{
+	device->SetName(VK_OBJECT_TYPE_BUFFER, (uint64_t)handle, name);
 }
 
 void Buffer::Flush()

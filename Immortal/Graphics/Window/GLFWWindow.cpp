@@ -31,24 +31,34 @@ GLFWWindow::GLFWWindow(Anonymous handle) :
     parent{},
     childWindow{},
     input{},
-    owned{}
+    owned{},
+    fullscreen{ false },
+    windowedX{ 0 },
+    windowedY{ 0 },
+    windowedWidth{ 0 },
+    windowedHeight{ 0 }
 {
 	type = Type::GLFW;
 }
 
-GLFWWindow::GLFWWindow(const std::string &title, uint32_t width, uint32_t height, Window *parent) :
+GLFWWindow::GLFWWindow(const std::string &title, uint32_t width, uint32_t height, Window *parent, bool initiallyHidden) :
     window{},
     eventCallback{},
     parent{ (GLFWWindow *)parent },
     childWindow{},
     input{},
-    owned{ true }
+    owned{ true },
+    fullscreen{ false },
+    windowedX{ 0 },
+    windowedY{ 0 },
+    windowedWidth{ 0 },
+    windowedHeight{ 0 }
 {
 	if (parent)
 	{
 		SLASSERT(parent->GetType() != Type::GLFW && "Invalid parent window type!");
 	}
-    Construct(title, width, height);
+    Construct(title, width, height, initiallyHidden);
 }
 
 GLFWWindow::~GLFWWindow()
@@ -117,7 +127,7 @@ void GLFWWindow::SelectPlatformType()
     }
 }
 
-void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t height)
+void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t height, bool initiallyHidden)
 {
     if (!parent)
     {
@@ -138,11 +148,32 @@ void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t he
     }
 
     SelectPlatformType();
-    if (GetType() == Type::Cocoa)
+    //if (GetType() == Type::Cocoa)
     {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     }
 
+    if (width == 0 || height == 0)
+    {
+		GLFWmonitor *primaryMonitor = glfwGetPrimaryMonitor();
+		if (!primaryMonitor)
+		{
+			LOG::ERR("Failed to get the primary monitor");
+			return;
+		}
+
+		const GLFWvidmode *videoMode = glfwGetVideoMode(primaryMonitor);
+		if (!videoMode)
+		{
+			LOG::ERR("Failed to get the video mode of the primary monitor");
+			return;
+		}
+
+        width  = videoMode->width;
+		height = videoMode->height;
+    }
+
+    glfwWindowHint(GLFW_VISIBLE, initiallyHidden ? GLFW_FALSE : GLFW_TRUE);
     window = glfwCreateWindow((int)width, (int)height, title.c_str(), nullptr, nullptr);
 
     glfwSetWindowUserPointer(window, this);
@@ -165,9 +196,25 @@ void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t he
 
     glfwSetWindowCloseCallback(window, [](GLFWwindow* window)
     {
+        glfwSetWindowShouldClose(window, GLFW_FALSE);
         GLFWWindow *This = (GLFWWindow *)(glfwGetWindowUserPointer(window));
         WindowCloseEvent event;
         This->eventCallback(event);
+    });
+
+    glfwSetWindowFocusCallback(window, [](GLFWwindow *window, int focused)
+    {
+        GLFWWindow *This = (GLFWWindow *)(glfwGetWindowUserPointer(window));
+        if (focused)
+        {
+            WindowFocusEvent event;
+            This->eventCallback(event);
+        }
+        else
+        {
+            WindowLostFocusEvent event;
+            This->eventCallback(event);
+        }
     });
 
     glfwSetKeyCallback(window, [](GLFWwindow *window, int key, int scancode, int action, int modes)
@@ -236,6 +283,8 @@ void GLFWWindow::Construct(const std::string &title, uint32_t width, uint32_t he
     });
 
     input.reset(new GLFWInput{ this });
+    glfwGetWindowPos(window, &windowedX, &windowedY);
+    glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
 }
 
 void GLFWWindow::Shutdown()
@@ -268,7 +317,88 @@ Anonymous GLFWWindow::GetPlatformSpecificHandle() const
 
 void GLFWWindow::Show()
 {
+    glfwShowWindow(window);
+}
 
+void GLFWWindow::SetFullscreen(bool value)
+{
+    if (!window || fullscreen == value)
+    {
+        return;
+    }
+
+    if (value)
+    {
+        glfwGetWindowPos(window, &windowedX, &windowedY);
+        glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+
+        GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+        int monitorCount = 0;
+        GLFWmonitor **monitors = glfwGetMonitors(&monitorCount);
+        int64_t largestOverlap = 0;
+        for (int i = 0; i < monitorCount; ++i)
+        {
+            const GLFWvidmode *candidateMode = glfwGetVideoMode(monitors[i]);
+            if (!candidateMode)
+            {
+                continue;
+            }
+            int x, y;
+            glfwGetMonitorPos(monitors[i], &x, &y);
+            const int overlapWidth = std::max(0, std::min(windowedX + windowedWidth, x + candidateMode->width) - std::max(windowedX, x));
+            const int overlapHeight = std::max(0, std::min(windowedY + windowedHeight, y + candidateMode->height) - std::max(windowedY, y));
+            const int64_t overlap = int64_t(overlapWidth) * overlapHeight;
+            if (overlap > largestOverlap)
+            {
+                largestOverlap = overlap;
+                monitor = monitors[i];
+            }
+        }
+        if (!monitor)
+        {
+            return;
+        }
+        const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+        if (!mode)
+        {
+            return;
+        }
+
+        int monitorX, monitorY;
+        glfwGetMonitorPos(monitor, &monitorX, &monitorY);
+        windowedDecorated = glfwGetWindowAttrib(window, GLFW_DECORATED) == GLFW_TRUE;
+        windowedFloating = glfwGetWindowAttrib(window, GLFW_FLOATING) == GLFW_TRUE;
+        windowedMaximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE;
+        if (windowedMaximized)
+        {
+            glfwRestoreWindow(window);
+            glfwGetWindowPos(window, &windowedX, &windowedY);
+            glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+        }
+
+        fullscreen = true;
+        glfwSetWindowAttrib(window, GLFW_FLOATING, GLFW_FALSE);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowMonitor(window, nullptr, monitorX, monitorY, mode->width, mode->height, GLFW_DONT_CARE);
+    }
+    else
+    {
+        const int width  = windowedWidth  > 0 ? windowedWidth  : 1280;
+        const int height = windowedHeight > 0 ? windowedHeight : 720;
+        fullscreen = false;
+        glfwSetWindowAttrib(window, GLFW_DECORATED, windowedDecorated ? GLFW_TRUE : GLFW_FALSE);
+        glfwSetWindowAttrib(window, GLFW_FLOATING, windowedFloating ? GLFW_TRUE : GLFW_FALSE);
+        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, width, height, GLFW_DONT_CARE);
+        if (windowedMaximized)
+        {
+            glfwMaximizeWindow(window);
+        }
+    }
+}
+
+bool GLFWWindow::IsFullscreen() const
+{
+    return fullscreen;
 }
 
 void GLFWWindow::ProcessEvents()

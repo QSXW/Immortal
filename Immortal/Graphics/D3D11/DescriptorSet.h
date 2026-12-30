@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Graphics/DescriptorSet.h"
+#include "Graphics/BufferView.h"
+#include "Graphics/TextureView.h"
 #include "Graphics/LightGraphics.h"
 #include "Descriptor.h"
 #include "Common.h"
@@ -20,7 +22,11 @@ public:
 
 	virtual void Set(uint32_t slot, SuperBuffer *buffer) override;
 
+	virtual void Set(uint32_t slot, SuperBufferView *view) override;
+
 	virtual void Set(uint32_t slot, SuperTexture *texture) override;
+
+	virtual void Set(uint32_t slot, SuperTextureView *view) override;
 
 	virtual void Set(uint32_t slot, SuperSampler *sampler) override;
 
@@ -40,12 +46,26 @@ public:
 		return bufferDescriptorTable;
 	}
 
+	const std::unordered_map<uint32_t, ID3D11UnorderedAccessView *> &GetUnorderedAccessViewTable() const
+	{
+		return unorderedAccessViewTable;
+	}
+
+	Pipeline *GetPipeline() const
+	{
+		return pipeline;
+	}
+
 protected:
 	std::unordered_map<uint32_t, ID3D11ShaderResourceView *> shaderResourceViewTable;
 
 	std::unordered_map<uint32_t, ID3D11SamplerState *> samplerDescriptorTable;
 
 	std::unordered_map<uint32_t, ID3D11Buffer *> bufferDescriptorTable;
+
+	std::unordered_map<uint32_t, ID3D11UnorderedAccessView *> unorderedAccessViewTable;
+
+	Pipeline *pipeline;
 };
 
 }

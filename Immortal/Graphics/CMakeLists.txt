@@ -5,7 +5,7 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 project("ImmortalGraphics" LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
 set(D3D_FILES
@@ -19,6 +19,8 @@ list(TRANSFORM D3D_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/D3D/")
 set(D3D11_FILES
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandBuffer.cpp
     CommandBuffer.h
     Common.h
@@ -52,6 +54,8 @@ set(D3D11_FILES
     Shader.h
     Texture.cpp
     Texture.h
+    TextureView.cpp
+    TextureView.h
     WindowCapture.cpp
     WindowCapture.h)
 
@@ -63,6 +67,8 @@ set(D3D12_FILES
     AccelerationStructure.h
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandAllocator.cpp
     CommandAllocator.h
     CommandBuffer.cpp
@@ -70,6 +76,8 @@ set(D3D12_FILES
     CommandList.cpp
     CommandList.h
     Common.h
+    QueryPool.cpp
+    QueryPool.h
     DescriptorHeap.cpp
     DescriptorHeap.h
     DescriptorPool.cpp
@@ -105,6 +113,8 @@ set(D3D12_FILES
     Shader.h
     Texture.cpp
     Texture.h
+    TextureView.cpp
+    TextureView.h
     VideoCommon.h
     VideoDecodeCommandList.h
     VideoDecoder.cpp
@@ -118,6 +128,8 @@ list(TRANSFORM D3D12_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/D3D12/")
 set(OPENGL_FILES
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandBuffer.cpp
     CommandBuffer.h
     Common.h
@@ -147,6 +159,8 @@ set(OPENGL_FILES
     Swapchain.h
     Texture.cpp
     Texture.h
+    TextureView.cpp
+    TextureView.h
     VertexArray.h)
 
 list(TRANSFORM OPENGL_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/OpenGL/")
@@ -158,6 +172,8 @@ set(VULKAN_FILES
    Barrier.h
    Buffer.cpp
    Buffer.h
+   BufferView.cpp
+   BufferView.h
    Common.cpp
    Common.h
    Device.cpp
@@ -166,7 +182,12 @@ set(VULKAN_FILES
    CommandBuffer.h
    CommandPool.cpp
    CommandPool.h
+   QueryPool.cpp
+   QueryPool.h
    Descriptor.h
+   DescriptorHeap.cpp
+   DescriptorHeap.h
+   DescriptorHeapExtension.h
    DescriptorPool.cpp
    DescriptorPool.h
    DescriptorSet.cpp
@@ -207,6 +228,8 @@ set(VULKAN_FILES
    Surface.h
    Texture.cpp
    Texture.h
+   TextureView.cpp
+   TextureView.h
    TimelineCommandBuffer.cpp
    TimelineCommandBuffer.h
    TimelineCommandPool.cpp
@@ -226,6 +249,8 @@ set(METAL_FILES
     AccelerationStructure.h
     Buffer.cpp
     Buffer.h
+    BufferView.cpp
+    BufferView.h
     CommandBuffer.cpp
     CommandBuffer.h
     Common.h
@@ -253,7 +278,9 @@ set(METAL_FILES
     Swapchain.mm
     Swapchain.h
     Texture.cpp
-    Texture.h)
+    Texture.h
+    TextureView.cpp
+    TextureView.h)
 
 list(TRANSFORM METAL_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Metal/")
 
@@ -269,6 +296,7 @@ set(GRAPHICS_FILES
     AsyncCompute.h
     Buffer.cpp
     Buffer.h
+    BufferView.h
     CommandBuffer.h
     Descriptor.h
     DescriptorSet.h
@@ -278,8 +306,6 @@ set(GRAPHICS_FILES
     GPUEvent.h
     Format.cpp
     Format.h
-    GLSLCompiler.cpp
-    GLSLCompiler.h
     Instance.cpp
     Instance.h
     LightGraphics.h
@@ -288,14 +314,18 @@ set(GRAPHICS_FILES
     Pipeline.h
     Queue.cpp
     Queue.h
+    QueryPool.h
     GraphicsPrecompiledHeader.h
     Input.cpp
     Input.h
     Sampler.h
     Shader.h
+    SPIRVReflector.cpp
+    SPIRVReflector.h
     Swapchain.h
     Texture.cpp
     Texture.h
+    TextureView.h
     Types.h
     Window.cpp
     Window.h
@@ -343,18 +373,19 @@ add_library(${PROJECT_NAME} STATIC
     ${WINDOW_FILES})
 
 if (NOT DISABLE_VULKAN_BACKEND)
-    set(VULKAN_DEPENDENCIES glslang glslang-default-resource-limits
-        SPIRV spirv-cross-glsl)
+    set(VULKAN_DEPENDENCIES spirv-cross-glsl)
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
     glfw ${VULKAN_DEPENDENCIES} $<$<PLATFORM_ID:Darwin>:spirv-cross-msl>
     PUBLIC
+    ImmortalConfig
     slapi
     glad
     Vulkan-Headers GPUOpen::VulkanMemoryAllocator
     $<$<PLATFORM_ID:Darwin>:metal-cpp>
     DirectXShaderCompilerHeaders
+    D3D12AgilitySDK
     ImmortalShared
 )
 

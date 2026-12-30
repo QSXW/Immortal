@@ -10,25 +10,37 @@ namespace Metal
 Buffer::Buffer() :
     Super{},
     Handle<MTL::Buffer>{},
-    mappedSize{}
+	mappedSize{},
+	mappedOffset{}
 {
 
 }
 
-Buffer::Buffer(Device *device, Type type, size_t size, const void *data) :
-    Super{ type, size },
+Buffer::Buffer(Device *device, Type type, size_t size, const void *data, MemoryType memoryType) :
+    Super{ type, size, memoryType },
     Handle<MTL::Buffer>{},
-    mappedSize{}
+	mappedSize{},
+	mappedOffset{}
 {
-    MTL::ResourceOptions resourceOptions = MTL::ResourceStorageModeManaged;
-    handle = device->GetHandle()->newBuffer(size, resourceOptions);
+	const MTL::ResourceOptions resourceOptions = memoryType == MemoryType::Host ?
+		MTL::ResourceStorageModeManaged : MTL::ResourceStorageModePrivate;
+    const size_t allocationSize = (type & Type::Storage) ? SLALIGN(size, TextureAlignment) : size;
+    handle = device->GetHandle()->newBuffer(allocationSize, resourceOptions);
 
     if (data)
     {
+		if (memoryType == MemoryType::Device)
+		{
+			LOG::ERR("Cannot initialize a device-local Metal buffer from CPU data without a transfer");
+			return;
+		}
 		void *mapped = nullptr;
 		Map(&mapped, size, 0);
-		memcpy(mapped, data, size);
-		Unmap();
+		if (mapped)
+		{
+			memcpy(mapped, data, size);
+			Unmap();
+		}
     }
 }
 
@@ -48,14 +60,34 @@ Anonymous Buffer::GetBackendHandle() const
 
 void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 {
+	*ppData = nullptr;
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local Metal buffer");
+		return;
+	}
+	if (offset > GetSize() || size > GetSize() - offset)
+	{
+		LOG::ERR("Metal buffer map range exceeds the allocation");
+		return;
+	}
     mappedSize = size;
+	mappedOffset = offset;
     uint8_t *data = (uint8_t *)handle->contents();
-    *ppData = data + offset;
+	if (data)
+	{
+		*ppData = data + offset;
+	}
 }
 
 void Buffer::Unmap()
 {
-    handle->didModifyRange(NS::Range{ 0, mappedSize });
+	if (GetMemoryType() == MemoryType::Host && mappedSize)
+	{
+		handle->didModifyRange(NS::Range{ mappedOffset, mappedSize });
+		mappedSize = 0;
+		mappedOffset = 0;
+	}
 }
 
 }

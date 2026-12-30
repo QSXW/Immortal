@@ -20,7 +20,7 @@ public:
 public:
 	Buffer();
 
-    Buffer(Device *device, Type type, const size_t size, const void *data = nullptr);
+    Buffer(Device *device, Type type, const size_t size, const void *data = nullptr, MemoryType memoryType = MemoryType::Host);
 
     virtual ~Buffer() override;
 
@@ -33,12 +33,16 @@ public:
 public:
     void Swap(Buffer &other)
     {
+        Super::Swap(other);
         Handle::Swap(other);
         std::swap(mappedSize, other.mappedSize);
+		std::swap(mappedOffset, other.mappedOffset);
     }
 
 protected:
     size_t mappedSize;
+
+	uint64_t mappedOffset;
 };
 
 }

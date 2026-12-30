@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "Config.h"
+#include <ImmortalConfig.h>
 #include "Vision/Codec.h"
 
 namespace Immortal

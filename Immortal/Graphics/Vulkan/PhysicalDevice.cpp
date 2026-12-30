@@ -23,6 +23,8 @@ PhysicalDevice::PhysicalDevice(Instance *instance, VkPhysicalDevice physicalDevi
     RequestedFeatures.textureCompressionBC       = Features.textureCompressionBC;
     RequestedFeatures.textureCompressionASTC_LDR = Features.textureCompressionASTC_LDR;
     RequestedFeatures.textureCompressionETC2     = Features.textureCompressionETC2;
+    RequestedFeatures.shaderStorageImageReadWithoutFormat = Features.shaderStorageImageReadWithoutFormat;
+    RequestedFeatures.shaderStorageImageWriteWithoutFormat = Features.shaderStorageImageWriteWithoutFormat;
 }
 
 PhysicalDevice::~PhysicalDevice()

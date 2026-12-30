@@ -8,6 +8,44 @@ namespace Immortal
 namespace OpenGL
 {
 
+static bool IsSampledTexture(GLenum type)
+{
+	switch (type)
+	{
+	case GL_SAMPLER_2D:
+	case GL_SAMPLER_2D_ARRAY:
+	case GL_SAMPLER_CUBE:
+	case GL_INT_SAMPLER_2D:
+	case GL_INT_SAMPLER_2D_ARRAY:
+	case GL_INT_SAMPLER_CUBE:
+	case GL_UNSIGNED_INT_SAMPLER_2D:
+	case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:
+	case GL_UNSIGNED_INT_SAMPLER_CUBE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool IsStorageImage(GLenum type)
+{
+	switch (type)
+	{
+	case GL_IMAGE_2D:
+	case GL_IMAGE_2D_ARRAY:
+	case GL_IMAGE_CUBE:
+	case GL_INT_IMAGE_2D:
+	case GL_INT_IMAGE_2D_ARRAY:
+	case GL_INT_IMAGE_CUBE:
+	case GL_UNSIGNED_INT_IMAGE_2D:
+	case GL_UNSIGNED_INT_IMAGE_2D_ARRAY:
+	case GL_UNSIGNED_INT_IMAGE_CUBE:
+		return true;
+	default:
+		return false;
+	}
+}
+
 Pipeline::Pipeline() :
     Super{},
     Handle{},
@@ -41,6 +79,18 @@ void Pipeline::SetState()
     if (flags & State::Depth)
     {
         glEnable(GL_DEPTH_TEST);
+		if (flags & State::ShadowPass)
+		{
+			glEnable(GL_CULL_FACE);
+			glCullFace(GL_FRONT);
+			glEnable(GL_POLYGON_OFFSET_FILL);
+			glPolygonOffset(1.75f, 1.25f);
+		}
+		else
+		{
+			glDisable(GL_POLYGON_OFFSET_FILL);
+			glDisable(GL_CULL_FACE);
+		}
     }
     else
     {
@@ -48,6 +98,42 @@ void Pipeline::SetState()
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_STENCIL_TEST);
     }
+}
+
+static bool IsSampledBuffer(GLenum type)
+{
+	return type == GL_SAMPLER_BUFFER ||
+	       type == GL_INT_SAMPLER_BUFFER ||
+	       type == GL_UNSIGNED_INT_SAMPLER_BUFFER;
+}
+
+static bool IsStorageBufferImage(GLenum type)
+{
+	return type == GL_IMAGE_BUFFER ||
+	       type == GL_INT_IMAGE_BUFFER ||
+	       type == GL_UNSIGNED_INT_IMAGE_BUFFER;
+}
+
+static void AddDescriptors(std::vector<Descriptor> &descriptors, uint32_t binding, uint32_t count, DescriptorType type)
+{
+	const uint32_t end = binding + count;
+	if (descriptors.size() < end)
+	{
+		descriptors.resize(end);
+	}
+
+	for (uint32_t slot = binding; slot < end; slot++)
+	{
+		Descriptor &descriptor = descriptors[slot];
+		if (descriptor.type != DescriptorType::None && descriptor.type != type)
+		{
+			LOG::ERR("OpenGL pipeline binding {} is shared by incompatible descriptor types", slot);
+			continue;
+		}
+
+		descriptor.binding = slot;
+		descriptor.type = type;
+	}
 }
 
 void Pipeline::LikeProgram(Shader **ppShader, size_t shaderCount)
@@ -83,38 +169,77 @@ void Pipeline::LikeProgram(Shader **ppShader, size_t shaderCount)
 
 void Pipeline::Reflect()
 {
-    GLsizei length;
-    GLint size;
-    GLenum type;
-    GLchar name[256] = {};
+	descriptors.clear();
+	pushConstantIndex = PUSH_CONSTANT_LOCATION;
 
-    GLint numUniform;
-    glGetProgramiv(handle, GL_ACTIVE_UNIFORMS, &numUniform);
+	GLint numUniforms = 0;
+	glGetProgramiv(handle, GL_ACTIVE_UNIFORMS, &numUniforms);
+	for (GLint i = 0; i < numUniforms; i++)
+	{
+		GLsizei length = 0;
+		GLint count = 0;
+		GLenum type = GL_NONE;
+		GLchar name[256] = {};
+		glGetActiveUniform(handle, GLuint(i), sizeof(name), &length, &count, &type, name);
 
-    uint32_t bufferIndex = 0;
+		DescriptorType descriptorType = DescriptorType::None;
+		if (IsStorageImage(type))
+		{
+			descriptorType = DescriptorType::Image2D;
+		}
+		else if (IsSampledBuffer(type))
+		{
+			descriptorType = DescriptorType::SamplerBuffer;
+		}
+		else if (IsStorageBufferImage(type))
+		{
+			descriptorType = DescriptorType::ImageBuffer;
+		}
+		else if (IsSampledTexture(type))
+		{
+			descriptorType = DescriptorType::SamplerImage2D;
+		}
 
-    for (int i = 0; i < numUniform; i++)
-    {
-        glGetActiveUniform(handle, i, sizeof(name), &length, &size, &type, name);
-        if (std::string{name}.find("push_constant") != std::string::npos ||
-            std::string{name}.find("PushConstant") != std::string::npos)
-        {
-            pushConstantIndex = i;
-            continue;
-        }
+		if (descriptorType == DescriptorType::None)
+		{
+			continue;
+		}
 
-        DescriptorType descriptorType = DescriptorType::UniformBuffer;
-        if (type == GL_SAMPLER_2D || type == GL_IMAGE_2D)
-        {
-            descriptorType = type == GL_IMAGE_2D ? DescriptorType::Image2D : DescriptorType::SamplerImage2D;
-            descriptors.emplace_back(Descriptor{
-                .handle  = 0,
-                .binding = (uint32_t)i,
-                .type    = descriptorType
-            });
-        }
+		const GLint location = glGetUniformLocation(handle, name);
+		if (location < 0)
+		{
+			continue;
+		}
 
-    }
+		GLint binding = 0;
+		glGetUniformiv(handle, location, &binding);
+		AddDescriptors(descriptors, uint32_t(binding), uint32_t(count), descriptorType);
+	}
+
+	GLint numUniformBlocks = 0;
+	glGetProgramiv(handle, GL_ACTIVE_UNIFORM_BLOCKS, &numUniformBlocks);
+	for (GLint i = 0; i < numUniformBlocks; i++)
+	{
+		GLint binding = 0;
+		glGetActiveUniformBlockiv(handle, GLuint(i), GL_UNIFORM_BLOCK_BINDING, &binding);
+		if (binding == PUSH_CONSTANT_LOCATION)
+		{
+			pushConstantIndex = uint32_t(binding);
+			continue;
+		}
+
+		AddDescriptors(descriptors, uint32_t(binding), 1, DescriptorType::UniformBuffer);
+	}
+
+	GLint numStorageBlocks = 0;
+	glGetProgramInterfaceiv(handle, GL_SHADER_STORAGE_BLOCK, GL_ACTIVE_RESOURCES, &numStorageBlocks);
+	for (GLint i = 0; i < numStorageBlocks; i++)
+	{
+		constexpr GLenum property = GL_BUFFER_BINDING;
+		GLint binding = 0;
+		glGetProgramResourceiv(handle, GL_SHADER_STORAGE_BLOCK, GLuint(i), 1, &property, 1, nullptr, &binding);
+		AddDescriptors(descriptors, uint32_t(binding), 1, DescriptorType::StorageBuffer);
+	}
 }
 
 }

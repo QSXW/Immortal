@@ -13,6 +13,7 @@
 #include "TimelineCommandBuffer.h"
 #include "TimelineCommandPool.h"
 #include "Submitter.h"
+#include "DescriptorHeap.h"
 
 #include <queue>
 #include <future>
@@ -229,6 +230,43 @@ public:
     void DestroyImage(VkImage image, VkAllocationCallbacks const *pAllocator)
     {
         vkDestroyImage(handle, image, pAllocator);
+    }
+
+    // Vulkan image layouts are command-buffer state.  Keep only the engine's
+    // cross-command-buffer bookkeeping here; the actual transitions are
+    // emitted by CommandBuffer::SetImageLayout and the copy/render helpers.
+    VkImageLayout GetImageLayout(VkImage image) const
+    {
+        if (image == VK_NULL_HANDLE)
+        {
+            return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+
+        std::lock_guard lock{ imageLayoutMutex };
+        auto it = imageLayouts.find(image);
+        return it == imageLayouts.end() ? VK_IMAGE_LAYOUT_UNDEFINED : it->second;
+    }
+
+    void SetImageLayout(VkImage image, VkImageLayout layout)
+    {
+        if (image == VK_NULL_HANDLE)
+        {
+            return;
+        }
+
+        std::lock_guard lock{ imageLayoutMutex };
+        imageLayouts[image] = layout;
+    }
+
+    void ForgetImageLayout(VkImage image)
+    {
+        if (image == VK_NULL_HANDLE)
+        {
+            return;
+        }
+
+        std::lock_guard lock{ imageLayoutMutex };
+        imageLayouts.erase(image);
     }
 
     void GetImageSubresourceLayout(VkImage image, VkImageSubresource const *pSubresource, VkSubresourceLayout *pLayout)
@@ -1154,6 +1192,9 @@ public:
 #endif
 
 public:
+    using SuperDevice::CreateBuffer;
+	using SuperDevice::CreateQueryPool;
+
     Device();
 
     Device(PhysicalDevice *physicalDevice, std::unordered_map<const char *, bool> requestedExtensions = {});
@@ -1164,15 +1205,32 @@ public:
 
     virtual BackendAPI GetBackendAPI() override;
 
+    bool SupportsFlexibleStorageImageFormats() const override
+    {
+        return physicalDevice->RequestedFeatures.shaderStorageImageReadWithoutFormat &&
+            physicalDevice->RequestedFeatures.shaderStorageImageWriteWithoutFormat;
+    }
+
     virtual SuperQueue *CreateQueue(QueueType type, QueuePriority priority) override;
 
 	virtual SuperCommandBuffer *CreateCommandBuffer(QueueType type) override;
 
-	virtual SuperSwapchain *CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode) override;
+	virtual SuperSwapchain *CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode hdrMode) override;
 
 	virtual SuperSampler *CreateSampler(Filter filter, AddressMode addressMode, CompareOperation compareOperation, float minLod, float maxLod) override;
 
-	virtual SuperShader *CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint) override;
+	virtual SuperSampler *CreateSampler(
+	    Filter mipFilter,
+	    Filter minFilter,
+	    Filter magFilter,
+	    AddressMode addressMode,
+	    CompareOperation compareOperation,
+	    float minLod,
+	    float maxLod) override;
+
+	virtual SuperShader *CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint, const ShaderMacro *pMacro = nullptr, uint32_t numMacro = 0) override;
+
+    virtual SuperShader *CreateShader(ShaderStage stage, ShaderBinaryType type, const uint8_t *binary, uint32_t size) override;
 
 	virtual SuperGraphicsPipeline *CreateGraphicsPipeline() override;
 
@@ -1180,13 +1238,30 @@ public:
 
 	virtual SuperTexture *CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, TextureType type) override;
 
-	virtual SuperBuffer *CreateBuffer(size_t size, BufferType type) override;
+	virtual SuperBuffer *CreateBuffer(BufferType type, size_t size) override;
+
+    virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride) override;
+
+    virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
+
+	virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, const BufferViewDescription &description) override;
+
+    virtual SuperTextureView *CreateTextureView(
+        SuperTexture *texture,
+        uint32_t baseMipLevel = 0,
+        uint32_t baseArrayLayer = 0,
+        uint32_t mipLevelCount = 0,
+        uint32_t arrayLayerCount = 0) override;
+
+	virtual SuperTextureView *CreateTextureView(SuperTexture *texture, const TextureViewDescription &description) override;
 
 	virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 
 	virtual SuperGPUEvent *CreateGPUEvent(const std::string &name) override;
 
-    virtual SuperRenderTarget *CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat = {}) override;
+    virtual SuperQueryPool *CreateQueryPool(QueryType type, uint32_t count) override;
+
+    virtual SuperRenderTarget *CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat = {}, const ClearValue *pClearValues = nullptr, uint32_t sampleCount = 1) override;
 
 public:
     uint32_t GetQueueFailyIndex(VkQueueFlagBits queueFlag);
@@ -1194,6 +1269,8 @@ public:
     uint32_t GetMemoryType(uint32_t bits, VkMemoryPropertyFlags properties, VkBool32 *memoryTypeFound = nullptr);
 
     void DestroyObjects();
+
+    void SetName(VkObjectType objectType, uint64_t handle, const char *name);
 
 public:
     template <class T>
@@ -1370,11 +1447,26 @@ public:
 
     VkResult AllocateDescriptorSet(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSets);
 
-    void FreeDescriptorSet(VkDescriptorSet *pDescriptorSets, uint32_t size = 1);
+    bool IsDescriptorHeapEnabled() const { return descriptorHeapEnabled; }
 
-    void FreeDescriptorSet(VkDescriptorSet descriptorSet)
+    bool IsBufferDeviceAddressEnabled() const { return bufferDeviceAddressEnabled; }
+
+    const VkPhysicalDeviceDescriptorHeapPropertiesEXT &GetDescriptorHeapProperties() const { return descriptorHeapProperties; }
+
+    const DescriptorHeapFunctions &GetDescriptorHeapFunctions() const { return descriptorHeapFunctions; }
+
+    uint32_t GetDescriptorHeapStride(bool sampler) const { return descriptorHeapPools[sampler]->GetStride(); }
+
+    DescriptorHeapAllocationRef AllocateHeapDescriptors(bool sampler, uint32_t count)
     {
-        FreeDescriptorSet(&descriptorSet, 1);
+        return descriptorHeapPools[sampler]->Allocate(count);
+    }
+
+    void FreeDescriptorSet(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSets, uint32_t size = 1);
+
+    void FreeDescriptorSet(VkDescriptorSetLayout layout, VkDescriptorSet descriptorSet)
+    {
+        FreeDescriptorSet(layout, &descriptorSet, 1);
     }
 
     VkResult Wait()
@@ -1487,6 +1579,14 @@ public:
     }
 
 protected:
+    void RequestDescriptorHeapFeatures();
+
+    bool descriptorHeapEnabled = false;
+    bool bufferDeviceAddressEnabled = false;
+    VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptorHeapProperties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT };
+    DescriptorHeapFunctions descriptorHeapFunctions;
+    std::array<std::unique_ptr<DescriptorHeapPool>, 2> descriptorHeapPools;
+
     PhysicalDevice *physicalDevice;
 
     VkAllocationCallbacks allocationCallbacks;
@@ -1505,6 +1605,9 @@ protected:
 
     std::mutex mutex;
     std::unordered_map<uint32_t, URef<CommandPool>> commandPools;
+
+    mutable std::mutex imageLayoutMutex;
+    std::unordered_map<VkImage, VkImageLayout> imageLayouts;
 
     bool isSubmitted = false;
 

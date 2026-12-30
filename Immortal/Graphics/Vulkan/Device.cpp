@@ -6,10 +6,13 @@
 #include "Shared/Async.h"
 
 #include "Buffer.h"
+#include "QueryPool.h"
+#include "BufferView.h"
 #include "DescriptorSet.h"
 #include "GPUEvent.h"
 #include "Pipeline.h"
 #include "Texture.h"
+#include "TextureView.h"
 #include "Surface.h"
 #include "Swapchain.h"
 #include "Sampler.h"
@@ -20,6 +23,22 @@ namespace Immortal
 {
 namespace Vulkan
 {
+
+namespace
+{
+static Filter MergeFilters(Filter mipFilter, Filter minFilter, Filter magFilter)
+{
+	if (mipFilter == Filter::Anisotropic || minFilter == Filter::Anisotropic || magFilter == Filter::Anisotropic)
+	{
+		return Filter::Anisotropic;
+	}
+	if (mipFilter == Filter::Nearest && minFilter == Filter::Nearest && magFilter == Filter::Nearest)
+	{
+		return Filter::Nearest;
+	}
+	return Filter::Linear;
+}
+}
 
 Device::Device() :
     handle{},
@@ -119,7 +138,8 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
     }
     if (IsEnabled(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
     {
-        physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceBufferDeviceAddressFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR);
+        auto features = physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceBufferDeviceAddressFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR);
+        bufferDeviceAddressEnabled = features->bufferDeviceAddress == VK_TRUE;
     }
     if (IsEnabled(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME))
     {
@@ -138,6 +158,19 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
 		physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceShaderModuleIdentifierFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MODULE_IDENTIFIER_FEATURES_EXT);
 		physicalDevice->RequestExtensionFeatures<VkPhysicalDevicePipelineCreationCacheControlFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES);
     }
+    if (IsEnabled(VK_EXT_MESH_SHADER_EXTENSION_NAME))
+    {
+		auto extension = physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceMeshShaderFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT);
+		extension->meshShader = VK_TRUE;
+		extension->taskShader = VK_TRUE;
+		extension->multiviewMeshShader = VK_FALSE;
+		extension->primitiveFragmentShadingRateMeshShader = VK_FALSE;
+    }
+
+    // Both offline and runtime DXC SPIR-V use scalar buffer layouts.
+    physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceScalarBlockLayoutFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES);
+
+    RequestDescriptorHeapFeatures();
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -149,6 +182,12 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
     createInfo.pEnabledFeatures        = &physicalDevice->RequestedFeatures;
 
     Check(physicalDevice->CreateDevice(&createInfo, &handle));
+
+    if (descriptorHeapEnabled && !descriptorHeapFunctions.Load(handle))
+    {
+        descriptorHeapEnabled = false;
+        LOG::WARN("Vulkan descriptor heap entry points unavailable; using descriptor sets");
+    }
 
     queues.resize(propsCount);
     for (uint32_t queueFamilyIndex = 0U; queueFamilyIndex < propsCount; queueFamilyIndex++)
@@ -173,12 +212,23 @@ Device::Device(PhysicalDevice *physicalDevice, std::unordered_map<const char*, b
     allocatorInfo.pVulkanFunctions     = &vmaVulkanFunc;
     allocatorInfo.pAllocationCallbacks = VK_NULL_HANDLE;
 
-    if (IsEnabled(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
+    if (bufferDeviceAddressEnabled)
     {
         allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     }
 
     Check(vmaCreateAllocator(&allocatorInfo, &memoryAllocator));
+
+    if (descriptorHeapEnabled)
+    {
+        descriptorHeapPools[0] = std::make_unique<DescriptorHeapPool>(this, false);
+        descriptorHeapPools[1] = std::make_unique<DescriptorHeapPool>(this, true);
+        LOG::INFO("Vulkan resource binding: VK_EXT_descriptor_heap");
+    }
+    else
+    {
+        LOG::INFO("Vulkan resource binding: descriptor sets");
+    }
 
     semaphorePool = new SemaphorePool(this);
 
@@ -235,6 +285,11 @@ Device::~Device()
     }
 
     descriptorPool.Reset();
+
+    for (auto &pool : descriptorHeapPools)
+    {
+        pool.reset();
+    }
 
     if (memoryAllocator != VK_NULL_HANDLE)
     {
@@ -307,7 +362,16 @@ SuperCommandBuffer *Device::CreateCommandBuffer(QueueType type)
     return new CommandBuffer{ commandPool };
 }
 
-SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode)
+SuperQueryPool *Device::CreateQueryPool(QueryType type, uint32_t count)
+{
+    if (type != QueryType::Timestamp || count == 0)
+    {
+        return nullptr;
+    }
+    return new QueryPool{ this, type, count };
+}
+
+SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode /*hdrMode*/)
 {
     VkExtent2D extent = {
         .width  = window->GetWidth(),
@@ -329,12 +393,28 @@ SuperSwapchain *Device::CreateSwapchain(SuperQueue *_queue, Window *window, Form
 
 SuperSampler *Device::CreateSampler(Filter filter, AddressMode addressMode, CompareOperation compareOperation, float minLod, float maxLod)
 {
-    return new Sampler{ this, filter, addressMode, compareOperation, minLod, maxLod };
+    return CreateSampler(filter, filter, filter, addressMode, compareOperation, minLod, maxLod);
 }
 
-SuperShader *Device::CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint)
+SuperSampler *Device::CreateSampler(Filter mipFilter, Filter minFilter, Filter magFilter, AddressMode addressMode, CompareOperation compareOperation, float minLod, float maxLod)
+{
+    return new Sampler{ this, MergeFilters(mipFilter, minFilter, magFilter), addressMode, compareOperation, minLod, maxLod };
+}
+
+SuperShader *Device::CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint, const ShaderMacro *pMacro, uint32_t numMacro)
 {
     return new Shader{ this, name, stage, source, entryPoint };
+}
+
+SuperShader *Device::CreateShader(ShaderStage stage, ShaderBinaryType type, const uint8_t *binary, uint32_t size)
+{
+    if (type != ShaderBinaryType::SPIRV)
+    {
+        LOG::ERR("Vulkan only supports SPIR-V shader binaries");
+        return nullptr;
+    }
+
+    return new Shader{ this, stage, binary, size };
 }
 
 SuperGraphicsPipeline *Device::CreateGraphicsPipeline()
@@ -352,9 +432,47 @@ SuperTexture *Device::CreateTexture(Format format, uint32_t width, uint32_t heig
     return new Texture{ this, format, width, height, mipLevels, arrayLayers, type };
 }
 
-SuperBuffer *Device::CreateBuffer(size_t size, BufferType type)
+SuperBuffer *Device::CreateBuffer(BufferType type, size_t size)
 {
     return new Buffer{ this, type, size };
+}
+
+SuperBuffer *Device::CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride)
+{
+    return new Buffer{ this, type, size, memoryType, byteStride };
+}
+
+SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, Format format, uint32_t byteStride)
+{
+	return CreateBufferView(_buffer, BufferViewDescription{
+		.format = format,
+		.byteStride = byteStride,
+	});
+}
+
+SuperBufferView *Device::CreateBufferView(SuperBuffer *_buffer, const BufferViewDescription &description)
+{
+	return new BufferView{ this, InterpretAs<Buffer>(_buffer), description };
+}
+
+SuperTextureView *Device::CreateTextureView(
+    SuperTexture *_texture,
+    uint32_t baseMipLevel,
+    uint32_t baseArrayLayer,
+    uint32_t mipLevelCount,
+    uint32_t arrayLayerCount)
+{
+	return CreateTextureView(_texture, TextureViewDescription{
+		.baseMipLevel = baseMipLevel,
+		.mipLevelCount = mipLevelCount,
+		.baseArrayLayer = baseArrayLayer,
+		.arrayLayerCount = arrayLayerCount,
+	});
+}
+
+SuperTextureView *Device::CreateTextureView(SuperTexture *_texture, const TextureViewDescription &description)
+{
+	return new TextureView{ this, InterpretAs<Texture>(_texture), description };
 }
 
 SuperDescriptorSet *Device::CreateDescriptorSet(SuperPipeline *pipeline)
@@ -367,7 +485,7 @@ SuperGPUEvent *Device::CreateGPUEvent(const std::string &name)
     return new GPUEvent{ this };
 }
 
-SuperRenderTarget *Device::CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat)
+SuperRenderTarget *Device::CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat, const ClearValue *pClearValues, uint32_t sampleCount)
 {
 	return new RenderTarget{ this, width, height, pColorAttachmentFormats, colorAttachmentCount, depthAttachmentFormat };
 }
@@ -419,14 +537,86 @@ void Device::DestroyObjects()
     }
 }
 
+void Device::SetName(VkObjectType objectType, uint64_t handle, const char *name)
+{
+	VkDebugUtilsObjectNameInfoEXT nameInfo{
+	    .sType        = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+	    .pNext        = nullptr,
+	    .objectType   = objectType,
+	    .objectHandle = handle,
+        .pObjectName  = name
+    };
+
+    Check(SetDebugUtilsObjectNameEXT(&nameInfo));
+}
+
 VkResult Device::AllocateDescriptorSet(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSets)
 {
     return descriptorPool->Allocate(pDescriptorSetLayout, pDescriptorSets);
 }
 
-void Device::FreeDescriptorSet(VkDescriptorSet *pDescriptorSets, uint32_t size)
+void Device::FreeDescriptorSet(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSets, uint32_t size)
 {
-    descriptorPool->Free(pDescriptorSets, size);
+    descriptorPool->Free(layout, pDescriptorSets, size);
+}
+
+void Device::RequestDescriptorHeapFeatures()
+{
+    const bool extendedFlags = IsExtensionSupported("VK_KHR_extended_flags");
+    const bool maintenance5 = IsExtensionSupported(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+    if (!IsExtensionSupported(VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME) || (!extendedFlags && !maintenance5))
+    {
+        return;
+    }
+
+    VkPhysicalDeviceMaintenance5FeaturesKHR maintenanceFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
+    VkPhysicalDeviceBufferDeviceAddressFeatures addressFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+    VkPhysicalDeviceDescriptorHeapFeaturesEXT heapFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT };
+    heapFeatures.pNext = &addressFeatures;
+    addressFeatures.pNext = !extendedFlags ? &maintenanceFeatures : nullptr;
+    VkPhysicalDeviceFeatures2 features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    features.pNext = &heapFeatures;
+    physicalDevice->GetFeatures2(&features);
+    if (!heapFeatures.descriptorHeap || !addressFeatures.bufferDeviceAddress || (!extendedFlags && !maintenanceFeatures.maintenance5))
+    {
+        return;
+    }
+
+    VkPhysicalDeviceProperties2 properties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+    properties.pNext = &descriptorHeapProperties;
+    physicalDevice->GetProperties2(&properties);
+    if (descriptorHeapProperties.maxPushDataSize < 2 * sizeof(uint32_t))
+    {
+        return;
+    }
+
+    auto enableExtension = [this](const char *name) {
+        if (!IsEnabled(name))
+        {
+            enabledExtensions.push_back(name);
+        }
+    };
+    enableExtension(VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME);
+    if (extendedFlags)
+    {
+        enableExtension("VK_KHR_extended_flags");
+    }
+    else
+    {
+        enableExtension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+        physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceMaintenance5FeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR)->maintenance5 = VK_TRUE;
+    }
+    if (IsExtensionSupported(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME))
+    {
+        enableExtension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+    }
+    physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceBufferDeviceAddressFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)->bufferDeviceAddress = VK_TRUE;
+    auto requested = physicalDevice->RequestExtensionFeatures<VkPhysicalDeviceDescriptorHeapFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT);
+    requested->descriptorHeap = VK_TRUE;
+    requested->descriptorHeapCaptureReplay = VK_FALSE;
+    bufferDeviceAddressEnabled = true;
+    descriptorHeapEnabled = true;
+    // Legacy set/binding mappings do not require enabling shaderUntypedPointers.
 }
 
 }

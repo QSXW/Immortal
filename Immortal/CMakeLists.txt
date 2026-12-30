@@ -2,9 +2,12 @@ cmake_minimum_required(VERSION 3.16)
 
 project(Immortal LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Immortal is the reusable SDK. The scene editor and its frame-graph based
+# renderer live in the standalone ImmortalEditor project.
 
 set(CORE_FILES
     Immortal.h
@@ -16,17 +19,11 @@ set(ALGORITHM_FILES
     Algorithm/LightVector.h
     Algorithm/Rotate.h)
 
-set(AUDIO_FILES
-    AudioRenderContext.cpp
-    AudioRenderContext.h
-    AudioSource.cpp
-    AudioSource.h
-    Device.cpp
-    Device.h)
-
 set(FRAMEWORK_FILES
     Framework/Application.cpp
     Framework/Application.h
+    Framework/UiPresentScale.cpp
+    Framework/UiPresentScale.h
     Framework/Layer.cpp
     Framework/Layer.h
     Framework/LayerStack.cpp
@@ -34,16 +31,15 @@ set(FRAMEWORK_FILES
     Framework/Timer.h
     Framework/Utils.h)
 
-set(EDITOR_FILES
-    Editor/EditorCamera.cpp
-    Editor/EditorCamera.h)
-
 set(GUI_FILES
-    ImGui/GuiLayer.cpp
-    ImGui/GuiLayer.h
-    ImGui/imgui_impl_immortal.cpp
-    ImGui/imgui_impl_immortal.h
-    ImGui/Utils.h)
+    GuiLayer.cpp
+    GuiLayer.h
+    imgui_impl_immortal.cpp
+    imgui_impl_immortal.h
+    IconsFontAwesome6.h
+    ImGuiNotify.hpp
+    Utils.h)
+list(TRANSFORM GUI_FILES PREPEND "ImGui/")
 
 set(MATH_FILES
    Math/Math.h
@@ -67,33 +63,54 @@ set(FS_FILES
     FileSystem/RF.h
     FileSystem/Stream.h)
 
+set(FILTER_FILES
+    DisplayOrientationFilter.cpp
+    DisplayOrientationFilter.h
+    DolbyVisionFilter.cpp
+    DolbyVisionFilter.h
+    Filter.h
+    GaussianBlurFilter.cpp
+    GaussianBlurFilter.h
+    Lut3DFilter.cpp
+    Lut3DFilter.h
+    ScaleFilter.cpp
+    ScaleFilter.h
+    Transfer.cpp
+    Transfer.h)
+list(TRANSFORM FILTER_FILES PREPEND "Filter/")
+
 set(PHYSICS_FILES
     Physics/Physics.cpp
     Physics/Physics.h)
 
 set(SCENE_FILES
-    Scene/Component.cpp
-    Scene/Component.h
-    Scene/Object.h
-    Scene/entt.hpp
-    Scene/GameObject.h
-    Scene/ObserverCamera.cpp
-    Scene/ObserverCamera.h
-    Scene/Scene.cpp
-    Scene/Scene.h
-    Scene/SceneCamera.cpp
-    Scene/SceneCamera.h
-    Scene/ScriptComponent.cpp
-    Scene/SpriteRendererComponent.cpp
-    Scene/VideoComponent.cpp)
+    Component.cpp
+    Component.h
+    Object.h
+    EditorCamera.cpp
+    EditorCamera.h
+    FilterGraphComponent.cpp
+    FilterGraphComponent.h
+    GameObject.h
+    ObserverCamera.cpp
+    ObserverCamera.h
+    Scene.cpp
+    Scene.h
+    SceneCamera.cpp
+    SceneCamera.h
+    SceneSerializer.cpp
+    SceneSerializer.h
+    ScriptComponent.cpp
+    SpriteRendererComponent.cpp
+    VideoOutputComponent.cpp
+    VideoOutputComponent.h
+    VideoPlayerComponent.cpp
+    VideoPlayerComponent.h)
+list(TRANSFORM SCENE_FILES PREPEND "Scene/")
 
 set(SCRIPT_FILES
     Script/ScriptEngine.cpp
     Script/ScriptEngine.h)
-
-set(SERIALIZER_FILES
-    Serializer/SceneSerializer.cpp
-    Serializer/SceneSerializer.h)
 
 set(STRING_FILES
     String/IString.h
@@ -103,11 +120,17 @@ set(STRING_FILES
 set(RENDER_FILES
     Camera.cpp
     Camera.h
-    DataSet.h
+    GObject.cpp
+    GObject.h
     Graphics.cpp
     Graphics.h
+    Material.h
     Mesh.cpp
     Mesh.h
+    # Meshlet data is part of the SDK mesh import/upload contract used by
+    # Montage. The editor-only meshlet render tasks are outside this target.
+    MeshletGenerator.cpp
+    MeshletGenerator.h
     OrthographicCamera.cpp
     OrthographicCamera.h
     Render2D.cpp
@@ -120,13 +143,14 @@ set(SYNC_FILES
 set(HELPER_FILES
     Arguments.cpp
     Arguments.h
-    nlohmann_json.h
     json.h
     Platform.h)
 
 set(WIDGET_FILES
+    MenuBar.cpp
     MenuBar.h
     Resource.h
+    WFileDialog.cpp
     WFileDialog.h
     Widget.cpp
     Widget.h
@@ -144,10 +168,6 @@ if (WIN32)
     list(APPEND NET_FILES
         Win32Socket.cpp)
 
-    list(APPEND AUDIO_FILES
-        WASAPI.cpp
-        WASAPI.h)
-
     list(APPEND HELPER_FILES
         Win32Platform.cpp)
 
@@ -160,10 +180,6 @@ elseif(UNIX)
     list(APPEND NET_FILES
         UnixSocket.cpp)
 
-    list(APPEND AUDIO_FILES
-        ALSA.cpp
-        ALSA.h)
-
     list(APPEND HELPER_FILES
         LinuxPlatform.cpp)
 
@@ -171,26 +187,23 @@ elseif(UNIX)
         UnixSemaphore.cpp)
 endif()
 
-list(TRANSFORM AUDIO_FILES   PREPEND "Audio/"           )
 list(TRANSFORM HELPER_FILES  PREPEND "Helper/"          )
 list(TRANSFORM NET_FILES     PREPEND "Net/"             )
 list(TRANSFORM SYNC_FILES    PREPEND "Sync/"            )
 
 source_group("\\"                  FILES ${CORE_FILES}      )
 source_group("Algorithm\\"         FILES ${ALGORITHM_FILES} )
-source_group("Audio\\"             FILES ${AUDIO_FILES}     )
 source_group("Framework\\"         FILES ${FRAMEWORK_FILES} )
-source_group("Editor\\"            FILES ${EDITOR_FILES}    )
 source_group("Image\\"             FILES ${IMAGE_FILES}     )
 source_group("ImGui\\"             FILES ${GUI_FILES}       )
 source_group("Math\\"              FILES ${MATH_FILES}      )
 source_group("Memory\\"            FILES ${MEMORY_FILES}    )
 source_group("FileSystem\\"        FILES ${FS_FILES}        )
+source_group("Filter\\"            FILES ${FILTER_FILES}    )
 source_group("Physics\\"           FILES ${PHYSICS_FILES}   )
 source_group("Render\\"            FILES ${RENDER_FILES}    )
 source_group("Scene\\"             FILES ${SCENE_FILES}     )
 source_group("Script\\"            FILES ${SCRIPT_FILES}    )
-source_group("Serializer\\"        FILES ${SERIALIZER_FILES})
 source_group("String\\"            FILES ${STRING_FILES}    )
 source_group("Sync\\"              FILES ${SYNC_FILES}      )
 source_group("Helper\\"            FILES ${HELPER_FILES}    )
@@ -200,10 +213,9 @@ source_group("Net\\"               FILES ${NET_FILES}       )
 set(PROJECT_FILES
     ${CORE_FILES}
     ${ALGORITHM_FILES}
-    ${AUDIO_FILES}
     ${FRAMEWORK_FILES}
-    ${EDITOR_FILES}
     ${FS_FILES}
+    ${FILTER_FILES}
     ${IMAGE_FILES}
     ${GUI_FILES}
     ${INTERFACE_FILES}
@@ -214,7 +226,6 @@ set(PROJECT_FILES
     ${RENDER_FILES}
     ${SCENE_FILES}
     ${SCRIPT_FILES}
-    ${SERIALIZER_FILES}
     ${STRING_FILES}
     ${SYNC_FILES}
     ${HELPER_FILES}
@@ -227,12 +238,16 @@ source_group("\\" FILES ${PROJECT_FILES})
 list(TRANSFORM PROJECT_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 
 add_subdirectory(Shared)
+add_subdirectory(Audio)
 add_subdirectory(Graphics)
 add_subdirectory(Vision)
 
 add_library(${PROJECT_NAME} STATIC ${PROJECT_FILES})
 
-target_sources(${PROJECT_NAME} PUBLIC ${PROJECT_FILES})
+# The implementation sources belong to Immortal itself.  Publishing them as
+# INTERFACE_SOURCES makes every dependent target compile the entire SDK again,
+# which is especially costly for the standalone FluentDesign controls library.
+target_sources(${PROJECT_NAME} PRIVATE ${PROJECT_FILES})
 
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -242,14 +257,25 @@ else()
     target_link_libraries(${PROJECT_NAME} PRIVATE
         "-framework Cocoa"
         "-framework IOKit"
-        "-framework CoreFoundation")
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+        "-framework AudioToolBox")
 endif()
 
 add_subdirectory(slapi)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
+    ImmortalConfig
     slapi
     external
     imgui
+    ImmortalAudio
     ImmortalGraphics
     ImmortalVision)
+
+# VideoPlayerComponent and the public FFCodec/FFHardwareContext headers are
+# compiled as part of this target.  Keep FFmpeg's include directories and
+# link interface visible here as well as through ImmortalVision.
+if (TARGET FFmpeg)
+    target_link_libraries(${PROJECT_NAME} PUBLIC FFmpeg)
+endif()

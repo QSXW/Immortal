@@ -39,9 +39,9 @@ public:
 public:
     Swapchain();
 
-    Swapchain(Device *device, Queue *queue, Window *window, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode = SwapchainMode::None);
+    Swapchain(Device *device, Queue *queue, Window *window, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode, SwapchainHDRMode hdrMode, bool enableHDR);
 
-    Swapchain(Device *device, Queue *queue, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode);
+    Swapchain(Device *device, Queue *queue, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1 &desc, SwapchainMode mode, SwapchainHDRMode hdrMode, bool enableHDR);
 
     virtual ~Swapchain() override;
 
@@ -51,6 +51,13 @@ public:
 
     virtual SuperRenderTarget *GetCurrentRenderTarget() override;
 
+    virtual bool SetHDRMode(SwapchainHDRMode value) override;
+
+    virtual bool SupportsHDR() const override
+    {
+        return true;
+    }
+
     void CreateRenderTarget();
 
     void ClearRenderTarget();
@@ -58,12 +65,12 @@ public:
 public:
     void Present()
     {
-        Present((UINT)mode, 0);
+		DX_CHECK(Present((UINT) mode, 0));
     }
 
     void ResizeBuffers(UINT width, UINT height, DXGI_FORMAT newFormat, UINT flags, UINT bufferCount = 0)
     {
-        Check(handle->ResizeBuffers(
+        DX_CHECK(handle->ResizeBuffers(
             bufferCount,
             width,
             height,
@@ -85,12 +92,12 @@ public:
 
     void AccessBackBuffer(UINT index, ID3D12Resource **pRenderTarget)
     {
-        Check(handle->GetBuffer(index, IID_PPV_ARGS(pRenderTarget)));
+        DX_CHECK(handle->GetBuffer(index, IID_PPV_ARGS(pRenderTarget)));
     }
 
     void SetMaximumFrameLatency(UINT maxLatency)
     {
-        Check(handle->SetMaximumFrameLatency(maxLatency));
+        DX_CHECK(handle->SetMaximumFrameLatency(maxLatency));
     }
 
     HANDLE FrameLatencyWaitableObject()
@@ -103,9 +110,9 @@ public:
         return handle;
     }
 
-    void Present(UINT syncInterval, UINT flags)
+    HRESULT Present(UINT syncInterval, UINT flags)
     {
-        handle->Present(syncInterval, flags);
+        return handle->Present(syncInterval, flags);
     }
 
     bool CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE colorSpace, UINT *pSupport)
@@ -115,12 +122,12 @@ public:
 
     void Set(DXGI_COLOR_SPACE_TYPE colorSpace)
     {
-        Check(handle->SetColorSpace1(colorSpace));
+        DX_CHECK(handle->SetColorSpace1(colorSpace));
     }
 
     void Set(DXGI_HDR_METADATA_TYPE type, UINT size, void *pMetaData)
     {
-        Check(handle->SetHDRMetaData(type, size, pMetaData));
+        DX_CHECK(handle->SetHDRMetaData(type, size, pMetaData));
     }
 
     void GetDesc(DXGI_SWAP_CHAIN_DESC1 *desc)
@@ -132,12 +139,23 @@ public:
     {
         NonDispatchableHandle::Swap(other);
         std::swap(mode,          other.mode         );
+        std::swap(hdr,           other.hdr          );
+        std::swap(hdrMode,       other.hdrMode      );
         std::swap(renderTargets, other.renderTargets);
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+        std::swap(memoryProfileBackBufferTokens, other.memoryProfileBackBufferTokens);
+#endif
         std::swap(bufferIndex,   other.bufferIndex  );
     }
 
 protected:
+    bool IsSystemHDREnabled() const;
+
     std::vector<URef<RenderTarget>> renderTargets;
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+    std::vector<uint64_t> memoryProfileBackBufferTokens;
+#endif
 
     uint32_t bufferIndex = 0;
 };

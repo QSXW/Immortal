@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DescriptorHeap.h"
+
 #include "Common.h"
 #include "Handle.h"
 #include "Buffer.h"
@@ -16,6 +18,8 @@ namespace Vulkan
 
 class CommandPool;
 class Pipeline;
+class QueryPool;
+class Texture;
 class IMMORTAL_API CommandBuffer : public SuperCommandBuffer, public Handle<VkCommandBuffer>
 {
 public:
@@ -80,7 +84,7 @@ public:
         vkCmdSetLineWidth(handle, lineWidth);
     }
 
-    void SetDepthBias(float depthBiasConstantFactor, float depthBiasClamp, float depthBiasSlopeFactor)
+    virtual void SetDepthBias(float depthBiasConstantFactor, float depthBiasClamp, float depthBiasSlopeFactor) override
     {
         __Record();
         vkCmdSetDepthBias(handle, depthBiasConstantFactor, depthBiasClamp, depthBiasSlopeFactor);
@@ -1185,6 +1189,8 @@ public:
 
 	virtual void EndEvent() override;
 
+	virtual void QueryTimestamp(SuperQueryPool *queryPool, uint32_t query) override;
+
 	virtual void SetPipeline(SuperPipeline *pipeline) override;
 
 	virtual void SetDescriptorSet(SuperDescriptorSet *descriptorSet) override;
@@ -1199,17 +1205,23 @@ public:
 
 	virtual void PushConstants(ShaderStage stage, const void *pData, uint32_t size, uint32_t offset) override;
 
-	virtual void BeginRenderTarget(SuperRenderTarget *renderTarget, const float *pClearColor) override;
+	virtual void BeginRenderTarget(SuperRenderTarget *renderTarget, const ClearValue *pClearValues) override;
 
 	virtual void EndRenderTarget() override;
 
     virtual void GenerateMipMaps(SuperTexture *texture, Filter filter) override;
 
+	virtual void CopyTextureRegion(SuperTexture *texture, uint32_t subresource, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t z, SuperBuffer *buffer, size_t bufferRowLength, uint32_t offset = 0) override;
+
 	virtual void CopyBufferToImage(SuperTexture *texture, uint32_t subresource, SuperBuffer *buffer, size_t bufferRowLength, uint32_t offset = 0) override;
+
+    virtual void CopyImageToBuffer(SuperBuffer *buffer, SuperTexture *texture, uint32_t subresource, size_t bufferRowLength, const Rect2D *pRect = nullptr) override;
 
     virtual void MemoryCopy(SuperBuffer *buffer, uint32_t size, const void *data, uint32_t offset) override;
 
     virtual void MemoryCopy(SuperTexture *texture, const void *data, uint32_t width, uint32_t height, uint32_t rowPitch) override;
+
+    virtual void MemoryCopy(SuperBuffer *dst, uint32_t dstOffset, SuperBuffer *src, uint32_t srcOffset, size_t size) override;
 
 	virtual void SubmitCommandBuffer(SuperCommandBuffer *secondaryCommandBuffer) override;
 
@@ -1222,6 +1234,12 @@ public:
 	virtual void DispatchMeshTasks(uint32_t nGroupX, uint32_t nGroupY, uint32_t nGroupZ) override;
 
     virtual void DispatchRays(const DeviceAddressRegion *rayGenerationShaderRecord, const DeviceAddressRegion *missShaderTable, const DeviceAddressRegion *hitGroupTable, const DeviceAddressRegion *callableShaderTable, uint32_t width, uint32_t height, uint32_t depth) override;
+
+    virtual void SetImageLayout(SuperTexture *texture, ImageLayout layout, PipelineStage from, PipelineStage to, const SubresourceRange *pSubresourceRange) override;
+
+	virtual void CopyTexture(SuperTexture *dst, SuperTexture *src) override;
+
+	virtual void MemoryBarrier(SuperTexture *texture) override;
 
 public:
     void Destroy(CommandPool *commandPool);
@@ -1301,12 +1319,11 @@ public:
         EndVideoCodingKHR(pEndInfo);
     }
 
-    void PushConstants(VkPipelineLayout pipelineLayout, Shader::Stage stage, uint32_t offset, uint32_t size, const void *data)
-    {
-        PushConstants(pipelineLayout, (VkShaderStageFlags)stage, offset, size, data);
-    }
-
 protected:
+    VkImageLayout GetTrackedImageLayout(const Texture *texture) const;
+
+    void SetTrackedImageLayout(Texture *texture, VkImageLayout layout);
+
     void __Record()
     {
         count++;
@@ -1318,6 +1335,7 @@ protected:
         std::swap(count, other.count);
         std::swap(state, other.state);
         std::swap(level, other.level);
+        std::swap(retainedHeapAllocations, other.retainedHeapAllocations);
     }
 
 protected:
@@ -1329,9 +1347,13 @@ protected:
 
     VkCommandBufferLevel level;
 
-    Pipeline *pipeline;
+    Pipeline *pipeline = nullptr;
 
-    LightArray<ImageBarrier> dynamicRenderingBarriers;
+    std::vector<DescriptorHeapAllocationRef> retainedHeapAllocations;
+
+    LightArray<ImageBarrier> colorImageBarriers;
+
+    LightArray<ImageBarrier, 1> depthImageBarriers;
 };
 
 }

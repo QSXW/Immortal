@@ -4,6 +4,8 @@
 #include "Handle.h"
 #include "Graphics/Sampler.h"
 
+#include <vector>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -26,13 +28,20 @@ public:
     void Release();
 
 public:
+    const std::vector<uint8_t> &GetHeapDescriptor() const { return heapDescriptor; }
+
     void Swap(Sampler &other)
     {
         Handle::Swap(other);
         std::swap(device, other.device);
+        std::swap(heapDescriptor, other.heapDescriptor);
     }
 
 private:
+    void ConstructHeapDescriptor(const VkSamplerCreateInfo &createInfo);
+
+    std::vector<uint8_t> heapDescriptor;
+
     Device *device;
 };
 

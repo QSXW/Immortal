@@ -7,6 +7,8 @@
 #include "Graphics/Device.h"
 
 #include <vulkan/vulkan.h>
+#include <filesystem>
+#include <string>
 
 namespace Immortal
 {
@@ -115,7 +117,7 @@ public:
 public:
     Instance();
 
-    Instance(const char *applicationName, const std::unordered_map<const char*, bool> &requiredExtension = {}, const std::vector<const char*> &requiredValidationLayers = {}, bool headless = false, uint32_t apiVersion = VK_API_VERSION_1_2);
+    Instance(const char *applicationName, const std::unordered_map<const char*, bool> &requiredExtension = {}, const std::vector<const char*> &requiredValidationLayers = {}, bool headless = false, uint32_t apiVersion = VK_API_VERSION_1_3);
 
     Instance(VkInstance instance);
 
@@ -134,6 +136,8 @@ public:
 
     bool IsEnabled(Extension extension) const;
 
+    const std::filesystem::path &GetShaderCacheDirectory() const { return shaderCacheDirectory; }
+
 public:
     static VkResult CreateSurface(VkInstance instance, Window::Type type, Anonymous window, VkSurfaceKHR *pSurface, const VkAllocationCallbacks *pAllocator = nullptr);
 
@@ -149,6 +153,7 @@ public:
         Handle::Swap(other);
         std::swap(enabledExtensions,    other.enabledExtensions   );
         std::swap(physicalDevices,      other.physicalDevices     );
+        std::swap(shaderCacheDirectory, other.shaderCacheDirectory);
 
 #if defined(_DEBUG) || defined(VKB_VALIDATION_LAYERS)
         std::swap(debugUtilsMessengers, other.debugUtilsMessengers);
@@ -157,6 +162,10 @@ public:
     }
 
 protected:
+    void InitializeShaderCacheDirectory(const std::string &applicationName);
+
+    std::filesystem::path shaderCacheDirectory;
+
     std::vector<Extension> enabledExtensions;
 
     std::vector<PhysicalDevice> physicalDevices;

@@ -11,23 +11,68 @@ namespace Immortal
 namespace D3D11
 {
 
-CommandBuffer::CommandBuffer(Device *device) :
+static bool HasStage(ShaderStage stages, ShaderStage stage)
+{
+	return uint32_t(stages & stage) != 0;
+}
+
+CommandBuffer::CommandBuffer(Device *device, QueueType type, bool workerCommandBuffer) :
     NonDispatchableHandle{ device },
-    handle{ device->GetContext<ID3D11DeviceContext4>() },
+    handle{},
+    pipeline{ nullptr },
+    contextLockOwned{ false },
+    deferred{ false },
+    deferredRecording{ false },
+    commandList{},
     pushConstantBuffer{}
 {
-	pushConstantBuffer = (Buffer *)device->CreateBuffer(MAX_PUSH_CONSTANT_SIZE, BufferType::PushConstant);
+	if (!device)
+	{
+		return;
+	}
+
+	// Background compute/transfer queues record into deferred contexts. They
+	// never mutate the UI immediate-context state while the compositor is
+	// building a frame; Queue::Submit executes their finished command list
+	// atomically on the immediate context.
+	if (workerCommandBuffer || type != QueueType::Graphics)
+	{
+		ComPtr<ID3D11DeviceContext> deferredContext;
+		const HRESULT result = device->Handle()->CreateDeferredContext(
+			0, deferredContext.GetAddressOf());
+		if (SUCCEEDED(result) &&
+			SUCCEEDED(deferredContext.As<ID3D11DeviceContext4>(&handle)))
+		{
+			deferred = true;
+		}
+		else
+		{
+			LOG::WARN("D3D11 deferred context unavailable; using the guarded immediate context.");
+		}
+	}
+
+	if (!handle)
+	{
+		handle = device->GetContext<ID3D11DeviceContext4>();
+	}
+	pushConstantBuffer = (Buffer *)device->CreateBuffer(BufferType::PushConstant, MAX_PUSH_CONSTANT_SIZE);
 }
 
 CommandBuffer::~CommandBuffer()
 {
+	if (contextLockOwned)
+	{
+		GetImmediateContextMutex().unlock();
+		contextLockOwned = false;
+	}
+	commandList.Reset();
 	pushConstantBuffer.Reset();
 	handle.Reset();
 }
 
 bool CommandBuffer::IsActive()
 {
-	return true;
+	return deferred ? deferredRecording : contextLockOwned;
 }
 
 void CommandBuffer::Reset()
@@ -37,17 +82,54 @@ void CommandBuffer::Reset()
 
 void CommandBuffer::Begin()
 {
-
+	if (deferred)
+	{
+		commandList.Reset();
+		deferredRecording = true;
+		return;
+	}
+	if (!contextLockOwned)
+	{
+		GetImmediateContextMutex().lock();
+		contextLockOwned = true;
+	}
 }
 
 void CommandBuffer::End()
 {
-
+	if (deferred)
+	{
+		if (deferredRecording)
+		{
+			const HRESULT result = handle->FinishCommandList(
+				FALSE, commandList.ReleaseAndGetAddressOf());
+			if (FAILED(result))
+			{
+				LOG::ERR("D3D11 failed to finish a deferred command list: 0x{:08x}", (uint32_t)result);
+			}
+			deferredRecording = false;
+		}
+		return;
+	}
+	if (contextLockOwned)
+	{
+		GetImmediateContextMutex().unlock();
+		contextLockOwned = false;
+	}
 }
 
 void CommandBuffer::Close()
 {
-
+	if (deferred)
+	{
+		End();
+		return;
+	}
+	if (contextLockOwned)
+	{
+		GetImmediateContextMutex().unlock();
+		contextLockOwned = false;
+	}
 }
 
 void CommandBuffer::BeginEvent(const char *pData, size_t size)
@@ -72,23 +154,80 @@ void CommandBuffer::SetDescriptorSet(SuperDescriptorSet *_descriptorSet)
 {
 	DescriptorSet *descriptorSet = InterpretAs<DescriptorSet>(_descriptorSet);
 	Submit([=, this] {
+		Pipeline *descriptorPipeline = descriptorSet->GetPipeline();
 		auto &bufferDescriptorTable = descriptorSet->GetBufferDescriptorTable();
 		for (auto &[slot, buffer] : bufferDescriptorTable)
 		{
-			handle->VSSetConstantBuffers(slot, 1, &buffer);
-			handle->PSSetConstantBuffers(slot, 1, &buffer);
+			const ShaderStage stages = descriptorPipeline->GetConstantBufferStages(slot);
+			if (HasStage(stages, ShaderStage::Vertex))
+			{
+				handle->VSSetConstantBuffers(slot, 1, &buffer);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->PSSetConstantBuffers(slot, 1, &buffer);
+			}
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetConstantBuffers(slot, 1, &buffer);
+			}
 		}
 
 		auto &shaderResourceViewTable = descriptorSet->GetShaderResourceViewTable();
 		for (auto &[slot, shaderResourceView] : shaderResourceViewTable)
 		{
-			handle->PSSetShaderResources(slot, 1, &shaderResourceView);
+			const ShaderStage stages = descriptorPipeline->GetResourceStages(slot);
+			if (HasStage(stages, ShaderStage::Vertex))
+			{
+				handle->VSSetShaderResources(slot, 1, &shaderResourceView);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->PSSetShaderResources(slot, 1, &shaderResourceView);
+			}
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetShaderResources(slot, 1, &shaderResourceView);
+			}
+		}
+
+		auto &unorderedAccessViewTable = descriptorSet->GetUnorderedAccessViewTable();
+		for (auto &[slot, unorderedAccessView] : unorderedAccessViewTable)
+		{
+			const ShaderStage stages = descriptorPipeline->GetResourceStages(slot);
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetUnorderedAccessViews(slot, 1, &unorderedAccessView, nullptr);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->OMSetRenderTargetsAndUnorderedAccessViews(
+					D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL,
+					nullptr,
+					nullptr,
+					slot,
+					1,
+					&unorderedAccessView,
+					nullptr);
+			}
 		}
 
 		auto &samplerDescriptorTable = descriptorSet->GetSamplerDescriptorTable();
 		for (auto &[slot, samplerState] : samplerDescriptorTable)
 		{
-			handle->PSSetSamplers(slot, 1, &samplerState);
+			const ShaderStage stages = descriptorPipeline->GetSamplerStages(slot);
+			if (HasStage(stages, ShaderStage::Vertex))
+			{
+				handle->VSSetSamplers(slot, 1, &samplerState);
+			}
+			if (HasStage(stages, ShaderStage::Pixel))
+			{
+				handle->PSSetSamplers(slot, 1, &samplerState);
+			}
+			if (HasStage(stages, ShaderStage::Compute))
+			{
+				handle->CSSetSamplers(slot, 1, &samplerState);
+			}
 		}
 	});
 }
@@ -175,7 +314,7 @@ void CommandBuffer::PushConstants(ShaderStage stage, const void *pData, uint32_t
 	});
 }
 
-void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const float *pClearColor)
+void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const ClearValue *pClearValue)
 {
 	RenderTarget *renderTarget = InterpretAs<RenderTarget>(_renderTarget);
 	Submit([=, this] {
@@ -192,16 +331,22 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const fl
 		}
 
 		handle->OMSetRenderTargets(uint32_t(renderTargetViews.size()), renderTargetViews.data(), depthStencilView);
-		for (auto &renderTargetView : renderTargetViews)
+		for (size_t i = 0; i < renderTargetViews.size(); i++)
 		{
-			handle->ClearRenderTargetView(renderTargetView, pClearColor);
+			auto &renderTargetView = renderTargetViews[i];
+			handle->ClearRenderTargetView(renderTargetView, (FLOAT *)&pClearValue[i]);
 		}
 		if (depthStencilView)
 		{
-			handle->ClearDepthStencilView(depthStencilView, D3D11_CLEAR_DEPTH, 0, 0);
+			auto &clearValue = pClearValue[renderTargetViews.size()];
+			handle->ClearDepthStencilView(depthStencilView, D3D11_CLEAR_DEPTH, clearValue.depthStencil.depth, clearValue.depthStencil.stencil);
 		}
 
-		ID3D11Texture2D *texture = colorAttachments[0];
+		ID3D11Texture2D *texture = !colorAttachments.empty() ? colorAttachments[0].Handle() : depthAttachment.Handle();
+		if (!texture)
+		{
+			return;
+		}
 		D3D11_TEXTURE2D_DESC desc{};
 		texture->GetDesc(&desc);
 
@@ -251,6 +396,17 @@ void CommandBuffer::MemoryCopy(SuperBuffer *_buffer, uint32_t size, const void *
 {
 	Buffer *buffer = InterpretAs<Buffer>(_buffer);
 	Submit([=, this] {
+		if (buffer->GetMemoryType() == MemoryType::Host)
+		{
+			void *mapped = nullptr;
+			buffer->Map(&mapped, size, offset);
+			if (mapped)
+			{
+				memcpy(mapped, data, size);
+				buffer->Unmap();
+			}
+			return;
+		}
 		D3D11_BOX box = {
 			.left   = offset,
 			.top    = 0,

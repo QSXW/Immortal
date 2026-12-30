@@ -40,6 +40,49 @@ Pipeline::~Pipeline()
 
 }
 
+static bool IsUnorderedAccess(D3D_SHADER_INPUT_TYPE type)
+{
+	switch (type)
+	{
+	case D3D_SIT_UAV_RWTYPED:
+	case D3D_SIT_UAV_RWSTRUCTURED:
+	case D3D_SIT_UAV_RWBYTEADDRESS:
+	case D3D_SIT_UAV_APPEND_STRUCTURED:
+	case D3D_SIT_UAV_CONSUME_STRUCTURED:
+	case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void MergeStages(std::unordered_map<uint32_t, ShaderStage> &destination, const std::unordered_map<uint32_t, ShaderStage> &source)
+{
+	for (const auto &[slot, stages] : source)
+	{
+		destination[slot] |= stages;
+	}
+}
+
+void Pipeline::MergeResourceBindings(const Shader *shader)
+{
+	for (const auto &[slot, binding] : shader->GetResourceBindings())
+	{
+		auto [it, inserted] = resourceBindings.emplace(slot, binding);
+		if (!inserted)
+		{
+			if (IsUnorderedAccess(it->second.type) != IsUnorderedAccess(binding.type))
+			{
+				LOG::ERR("D3D11 pipeline slot {} aliases shader-resource and unordered-access registers", slot);
+			}
+			it->second.stages |= binding.stages;
+		}
+	}
+
+	MergeStages(constantBufferStages, shader->GetConstantBufferStages());
+	MergeStages(samplerStages, shader->GetSamplerStages());
+}
+
 GraphicsPipeline::GraphicsPipeline(Device *device) :
     Pipeline{ device },
     handle{},
@@ -67,6 +110,7 @@ void GraphicsPipeline::Construct(SuperShader **_ppShader, size_t shaderCount, co
 	for (size_t i = 0; i < shaderCount; i++)
 	{
 		Shader *shader = ppShader[i];		
+		MergeResourceBindings(shader);
 		if (shader->GetStage() == ShaderStage::Vertex)
 		{
 			vertexShader = shader->Get<ID3D11VertexShader>();
@@ -193,7 +237,14 @@ void GraphicsPipeline::SetBlendFactor(ID3D11DeviceContext4 *commandBuffer, const
 ComputePipeline::ComputePipeline(Device *device, SuperShader *_shader) :
     Pipeline{ device }
 {
+	if (!device || !_shader)
+	{
+		return;
+	}
+
+	pushConstants.resize(PipelineStage::MaxTypes);
 	Shader *shader = InterpretAs<Shader>(_shader);
+	MergeResourceBindings(shader);
 	if (shader->GetStage() != ShaderStage::Compute)
     {
         LOG::ERR("Failed to create compute pipeline with a non compute stage shader");

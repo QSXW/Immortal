@@ -5,6 +5,8 @@
 #include "Image.h"
 #include "ImageView.h"
 
+#include <vector>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -23,7 +25,9 @@ public:
 
     Texture(Device *device, Image &&image, ImageView &&view);
 
-    ~Texture();
+    virtual ~Texture() override;
+
+    virtual void SetName(const char *name) override;
 
     void Construct(Device *devcie, VkFormat format, uint32_t width, uint32_t height, uint16_t mipLevels, uint16_t arrayLayers, VkImageUsageFlags usage, VkSampleCountFlags sampleFlags = VK_SAMPLE_COUNT_1_BIT);
 
@@ -35,12 +39,24 @@ public:
 
     VkDescriptorImageInfo GetDescriptorInfo() const
     {
+        const VkImageLayout sampledLayout = IsDepthFormat(GetFormat())
+            ? (IsDepthOnlyFormat(GetFormat())
+                ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL
+                : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		return VkDescriptorImageInfo{
             .sampler     = VK_NULL_HANDLE,
             .imageView   = view,
-            .imageLayout = layout,
+			.imageLayout = (GetUsage() & VK_IMAGE_USAGE_STORAGE_BIT)
+				? VK_IMAGE_LAYOUT_GENERAL
+				: sampledLayout,
         };
     }
+
+	/** Single-mip cube/array view for storage (IBL prefilter UAV). Lazily cached. */
+	VkDescriptorImageInfo GetStorageDescriptorInfo(uint32_t mipLevel) const;
+
+    VkImageViewCreateInfo GetStorageViewCreateInfo(uint32_t mipLevel) const;
 
     uint32_t GetArrayLayers() const
 	{
@@ -57,31 +73,23 @@ public:
 		return view;
     }
 
-    VkImageLayout GetLayout() const
+    VkFormat GetFormat() const
     {
-		return layout;
-    }
-
-    void SetLayout(VkImageLayout value)
-    {
-		layout = value;
+		return Image::GetFormat();
     }
 
     void Swap(Texture &other)
 	{
 		Image::Swap(other);
-		std::swap(_width,       other._width      );
-		std::swap(_height,      other._height     );
-		std::swap(_mipLevels,   other._mipLevels  );
-		std::swap(_arrayLayers, other._arrayLayers);
+		SuperTexture::Swap(other);
 		std::swap( view,        other.view        );
-		std::swap( layout,      other.layout      );
+		std::swap(storageMipViews, other.storageMipViews);
 	}
 
 protected:
     ImageView view;
 
-    VkImageLayout layout{ VK_IMAGE_LAYOUT_UNDEFINED };
+	mutable std::vector<VkImageView> storageMipViews;
 };
 
 }

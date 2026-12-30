@@ -16,6 +16,7 @@ class IMMORTAL_API Device : public SuperDevice
 {
 public:
     using Primitive = ID3D11Device5;
+    using SuperDevice::CreateBuffer;
     D3D11_OPERATOR_HANDLE()
 
 public:
@@ -31,23 +32,53 @@ public:
 
     virtual SuperCommandBuffer *CreateCommandBuffer(QueueType type) override;
 
-    virtual SuperSwapchain *CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode) override;
+    virtual SuperCommandBuffer *CreateCommandBufferForAsync(QueueType type) override;
 
-    virtual SuperSampler *CreateSampler(Filter filter, AddressMode addressMode, CompareOperation compareOperation = CompareOperation::Never, float minLod = .0f, float maxLod = 1.0f) override;
+    virtual SuperSwapchain *CreateSwapchain(SuperQueue *queue, Window *window, Format format, uint32_t bufferCount, SwapchainMode mode, SwapchainHDRMode hdrMode) override;
 
-    virtual SuperShader *CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint) override;
+    virtual SuperSampler *CreateSampler(Filter filter, AddressMode addressMode, CompareOperation compareOperation = CompareOperation::Never, float minLod = .0f, float maxLod = 16.0f) override;
+
+    virtual SuperSampler *CreateSampler(
+        Filter mipFilter,
+        Filter minFilter,
+        Filter magFilter,
+        AddressMode addressMode,
+        CompareOperation compareOperation = CompareOperation::Never,
+        float minLod = .0f,
+        float maxLod = 16.0f) override;
+
+    virtual SuperShader *CreateShader(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint, const ShaderMacro *pMacro = nullptr, uint32_t numMacro = 0) override;
 
     virtual SuperGraphicsPipeline *CreateGraphicsPipeline() override;
 
-    virtual SuperBuffer *CreateBuffer(size_t size, BufferType type) override;
+    virtual SuperComputePipeline *CreateComputePipeline(SuperShader *shader) override;
+
+    virtual SuperBuffer *CreateBuffer(BufferType type, size_t size) override;
+
+    virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, Format format) override;
+
+    virtual SuperBuffer *CreateBuffer(BufferType type, size_t size, MemoryType memoryType, uint32_t byteStride = 1) override;
+
+    virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, Format format, uint32_t byteStride) override;
+
+	virtual SuperBufferView *CreateBufferView(SuperBuffer *buffer, const BufferViewDescription &description) override;
 
     virtual SuperTexture *CreateTexture(Format format, uint32_t width, uint32_t height, uint16_t mipLevels = 1, uint16_t arrayLayers = 1, TextureType type = TextureType::None) override;
+
+    virtual SuperTextureView *CreateTextureView(
+        SuperTexture *texture,
+        uint32_t baseMipLevel = 0,
+        uint32_t baseArrayLayer = 0,
+        uint32_t mipLevelCount = 0,
+        uint32_t arrayLayerCount = 0) override;
+
+	virtual SuperTextureView *CreateTextureView(SuperTexture *texture, const TextureViewDescription &description) override;
 
     virtual SuperDescriptorSet *CreateDescriptorSet(SuperPipeline *pipeline) override;
 
     virtual SuperGPUEvent *CreateGPUEvent(const std::string &name) override;
 
-    virtual SuperRenderTarget *CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat = {}) override;
+    virtual SuperRenderTarget *CreateRenderTarget(uint32_t width, uint32_t height, const Format *pColorAttachmentFormats, uint32_t colorAttachmentCount, Format depthAttachmentFormat = {}, const ClearValue *pClearValues = nullptr, uint32_t sampleCount = 1) override;
 
 public:
     HRESULT CreateFence(ID3D11Fence **ppFence, UINT64 initialValue, D3D11_FENCE_FLAG flags)
@@ -127,17 +158,25 @@ public:
 
     HRESULT Map(ID3D11Resource *pResource, UINT subresource, D3D11_MAP mapType, UINT mapFlags, D3D11_MAPPED_SUBRESOURCE *pMappedResource)
     {
+		std::lock_guard<std::recursive_mutex> lock{ GetImmediateContextMutex() };
         return context->Map(pResource, subresource, mapType, mapFlags, pMappedResource);
     }
 
     void Unmap(ID3D11Resource *pResource, UINT subresource)
     {
+		std::lock_guard<std::recursive_mutex> lock{ GetImmediateContextMutex() };
         return context->Unmap(pResource, subresource);
     }
 
     void CopyResource(ID3D11Resource *pDstResource, ID3D11Resource *pSrcResource)
     {
+		std::lock_guard<std::recursive_mutex> lock{ GetImmediateContextMutex() };
         context->CopyResource(pDstResource, pSrcResource);
+    }
+
+    HRESULT GetRemovedReason()
+    {
+		return handle->GetDeviceRemovedReason();
     }
 
 public:

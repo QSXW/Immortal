@@ -7,6 +7,7 @@
 
 #include "D3D/Interface.h"
 #include <d3d11_4.h>
+#include <mutex>
 
 namespace Immortal
 {
@@ -20,6 +21,16 @@ using namespace D3D;
 #define MAX_PUSH_CONSTANT_SIZE 128
 
 using CommandList = ID3D11DeviceContext;
+
+// D3D11 exposes one immediate context per device. Protect direct UI recording,
+// deferred-command-list execution, and resource helpers with one recursive
+// lock. A recursive mutex is required because an upload helper can enter the
+// device context while an immediate command buffer already owns the lock.
+inline std::recursive_mutex &GetImmediateContextMutex()
+{
+	static std::recursive_mutex mutex;
+	return mutex;
+}
 
 constexpr D3D_FEATURE_LEVEL FeatureLevels[] = {
 	D3D_FEATURE_LEVEL_11_0,

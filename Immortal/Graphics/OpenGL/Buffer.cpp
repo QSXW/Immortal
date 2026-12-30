@@ -9,32 +9,36 @@ namespace OpenGL
 
 static Buffer::BindPointType SelectBindPoint(BufferType type)
 {
-	switch (type)
+	if (type & BufferType::Storage)
 	{
-		case BufferType::Index:
-			return GL_ELEMENT_ARRAY_BUFFER;
-			break;
-
-		case BufferType::Vertex:
-			return GL_ARRAY_BUFFER;
-
-        case BufferType::TransferSource:
-			return GL_COPY_READ_BUFFER;
-
-        case BufferType::TransferDestination:
-			return GL_COPY_WRITE_BUFFER;
-
-        case BufferType::ConstantBuffer:
-		default:
-			return GL_UNIFORM_BUFFER;
+		return GL_SHADER_STORAGE_BUFFER;
 	}
+	if (type & BufferType::Index)
+	{
+		return GL_ELEMENT_ARRAY_BUFFER;
+	}
+	if (type & BufferType::Vertex)
+	{
+		return GL_ARRAY_BUFFER;
+	}
+	if (type & BufferType::TransferSource)
+	{
+		return GL_COPY_READ_BUFFER;
+	}
+	if (type & BufferType::TransferDestination)
+	{
+		return GL_COPY_WRITE_BUFFER;
+	}
+	return GL_UNIFORM_BUFFER;
 }
 
-Buffer::Buffer(uint64_t size, Type type) :
-    Super{ type, size },
-    bindPoint{ SelectBindPoint(type) }
+Buffer::Buffer(uint64_t size, Type type, MemoryType memoryType) :
+	Super{ type, size, memoryType },
+	bindPoint{ SelectBindPoint(type) },
+	mapped{}
 {
-    if (type == BufferType::TransferSource || type == BufferType::TransferDestination)
+	if (memoryType == MemoryType::Host &&
+		(type == BufferType::TransferSource || type == BufferType::TransferDestination))
     {
 		memory.resize(size);
 		return;
@@ -42,19 +46,19 @@ Buffer::Buffer(uint64_t size, Type type) :
 
     glCreateBuffers(1, &handle);
     glBindBuffer(bindPoint, handle);
-    glBufferData(bindPoint, size, nullptr, GL_STREAM_DRAW);
+	glBufferData(bindPoint, size, nullptr, memoryType == MemoryType::Host ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
     glBindBuffer(bindPoint, 0);
 }
 
-Buffer::Buffer(uint64_t size, const void *data, Type type) :
-    Super{ type, size },
-    Handle{}
+Buffer::Buffer(uint64_t size, const void *data, Type type, MemoryType memoryType) :
+    Super{ type, size, memoryType },
+    Handle{},
+	bindPoint{ SelectBindPoint(type) },
+	mapped{}
 {
-    SelectBindPoint(type);
-
     glCreateBuffers(1, &handle);
     glBindBuffer(bindPoint, handle);
-    glBufferData(bindPoint, size, data, GL_STATIC_DRAW);
+	glBufferData(bindPoint, size, data, memoryType == MemoryType::Host ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
     glBindBuffer(bindPoint, 0);
 }
 
@@ -73,16 +77,32 @@ Anonymous Buffer::GetBackendHandle() const
 
 void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 {
+	*ppData = nullptr;
+	if (GetMemoryType() == MemoryType::Device)
+	{
+		LOG::ERR("Cannot map a device-local OpenGL buffer");
+		return;
+	}
+	if (offset > GetSize() || size > GetSize() - offset)
+	{
+		LOG::ERR("OpenGL buffer map range exceeds the allocation");
+		return;
+	}
     if (handle)
     {
 		glBindBuffer(bindPoint, handle);
-		*ppData = glMapBuffer(bindPoint, GL_READ_WRITE);
+		*ppData = glMapBufferRange(bindPoint, GLintptr(offset), GLsizeiptr(size), GL_MAP_READ_BIT | GL_MAP_WRITE_BIT);
+		mapped = *ppData != nullptr;
+		if (!mapped)
+		{
+			glBindBuffer(bindPoint, Handle::Invalid);
+		}
 		return;
     }
 
     if (memory.empty())
     {
-		memory.resize(size);
+		memory.resize(GetSize());
     }
 
     *ppData = &memory[offset];
@@ -90,10 +110,11 @@ void Buffer::Map(void **ppData, size_t size, uint64_t offset)
 
 void Buffer::Unmap()
 {
-    if (handle)
+	if (handle && mapped)
 	{
 		glUnmapBuffer(bindPoint);
 		glBindBuffer(bindPoint, Handle::Invalid);
+		mapped = false;
     }
 }
 

@@ -2,28 +2,32 @@
 
 #include <stack>
 
-#include "FileSystem/FileSystem.h"
-#include "Graphics/GLSLCompiler.h"
 #include "Device.h"
 #include "FileSystem/RF.h"
 #include "Shared/DLLLoader.h"
 #include "Graphics/DirectXShaderCompiler.h"
+#include "Graphics/SPIRVReflector.h"
 
 namespace Immortal
 {
 namespace Vulkan
 {
 
-void CacheSpirv(const std::string &path, const std::string &shaderName, const std::string &src, const std::vector<uint8_t> &spirv, uint32_t identifierSize, const uint8_t *identifier)
+static constexpr const char *SpirvCacheVersion = "vulkan-storage-image-formats-v3";
+
+static std::string GetSpirvCacheName(const std::string &shaderName)
 {
-    std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + std::string{ ".spirv" };
+    return shaderName + ":" + SpirvCacheVersion;
+}
 
-    if (!FileSystem::Exists(path))
+void CacheSpirv(const std::filesystem::path &path, const std::string &shaderName, const std::string &src, const std::vector<uint8_t> &spirv, uint32_t identifierSize, const uint8_t *identifier)
+{
+    if (path.empty())
     {
-        FileSystem::CreateDirectory(path);
+        return;
     }
-
-    RF rf{ FileSystem::Join(path, filename), Stream::Mode::Write };
+    const std::string filename = std::to_string(std::hash<std::string>{}(GetSpirvCacheName(shaderName))) + ".spirv";
+    RF rf{ path / filename, Stream::Mode::Write };
 
     if (!rf.Writable())
     {
@@ -38,16 +42,14 @@ void CacheSpirv(const std::string &path, const std::string &shaderName, const st
     rf.Write();
 }
 
-bool ReadSpirv(const std::string &path, const std::string &shaderName, const std::string &src, std::vector<uint8_t> &spirv, uint32_t *pIdentifierSize, uint8_t *identifier)
+bool ReadSpirv(const std::filesystem::path &path, const std::string &shaderName, const std::string &src, std::vector<uint8_t> &spirv, uint32_t *pIdentifierSize, uint8_t *identifier)
 {
-    std::string filename = std::to_string(std::hash<std::string>{}(shaderName)) + std::string{ ".spirv" };
-
-    if (!FileSystem::Exists(path))
+    if (path.empty())
     {
-        FileSystem::CreateDirectory(path);
+        return false;
     }
-
-    RF rf{ FileSystem::Join(path, filename), Stream::Mode::Read };
+    const std::string filename = std::to_string(std::hash<std::string>{}(GetSpirvCacheName(shaderName))) + ".spirv";
+    RF rf{ path / filename, Stream::Mode::Read };
     if (!rf.Readable())
     {
         return false;
@@ -90,9 +92,9 @@ static inline VkShaderStageFlagBits CAST(ShaderStage stage)
         case ShaderStage::Geometry:
             return VK_SHADER_STAGE_GEOMETRY_BIT;
         case ShaderStage::TesselationEvaluation:
-            return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
-        case ShaderStage::TesselationControl:
             return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+        case ShaderStage::TesselationControl:
+            return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
         case ShaderStage::Compute:
             return VK_SHADER_STAGE_COMPUTE_BIT;
         default:
@@ -112,6 +114,26 @@ Shader::Shader(Device *device, const std::string &name, ShaderStage stage, const
     identifier{}
 {
     Load(name, stage, source, entryPoint);
+}
+
+Shader::Shader(Device *device, ShaderStage stage, const uint8_t *binary, uint32_t size) :
+    Super{},
+    device{ device },
+    spirv{},
+    pushConstantRanges{},
+    descriptorSetLayoutBindings{},
+    entryPoint{},
+    stage{ CAST(stage) },
+    identifierSize{},
+    identifier{}
+{
+    ThrowIf(!binary || size < 5 * sizeof(uint32_t) || size % sizeof(uint32_t), "Invalid SPIR-V binary size");
+    uint32_t magic = 0;
+    memcpy(&magic, binary, sizeof(magic));
+    ThrowIf(magic != 0x07230203u, "Invalid SPIR-V binary header");
+
+    spirv.assign(binary, binary + size);
+    Construct();
 }
 
 Shader::~Shader()
@@ -166,7 +188,9 @@ void Shader::GetPipelineShaderStageCreateInfo(VkPipelineShaderStageCreateInfo *p
 
 void Shader::Load(const std::string &name, ShaderStage stage, const std::string &source, const std::string &entryPoint)
 {
-    constexpr const char *tmpPath = "SpirvCache/";
+    const auto &cachePath = device->Get<PhysicalDevice>().Get<Instance>()->GetShaderCacheDirectory();
+    const bool flexibleImageFormats = device->SupportsFlexibleStorageImageFormats();
+    const std::string cacheName = name + (flexibleImageFormats ? ":unformatted" : ":typed");
 
     std::string error;
 	VkShaderModuleCreateInfo createInfo = {
@@ -177,10 +201,10 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 	    .pCode    = nullptr,
 	};
 
-    if (!ReadSpirv(tmpPath, name, source, spirv, &identifierSize, identifier))
+    if (!ReadSpirv(cachePath, cacheName, source, spirv, &identifierSize, identifier))
     {
 		DirectXShaderCompiler compiler{};
-		if (!compiler.Compile(name, ShaderSourceType::HLSL, ShaderBinaryType::SPIRV, stage, source.size(), source.data(), entryPoint.c_str(), spirv, error))
+		if (!compiler.Compile(name, ShaderSourceType::HLSL, ShaderBinaryType::SPIRV, stage, source.size(), source.data(), entryPoint.c_str(), spirv, error, nullptr, 0, true, flexibleImageFormats))
         {
             LOG::FATAL("Failed to compiler Shader => {0}\n{1}", name, error);
 
@@ -196,7 +220,7 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 		    device->GetShaderModuleCreateInfoIdentifierEXT(&createInfo, &shaderModuleIdentifier);
         }
 
-        CacheSpirv(tmpPath, name, source, spirv, shaderModuleIdentifier.identifierSize, shaderModuleIdentifier.identifier);
+        CacheSpirv(cachePath, cacheName, source, spirv, shaderModuleIdentifier.identifierSize, shaderModuleIdentifier.identifier);
     }
 
     Construct();
@@ -204,7 +228,8 @@ void Shader::Load(const std::string &name, ShaderStage stage, const std::string 
 
 void Shader::Construct()
 {
-	SPRIVReflector::Reflect(spirv.data(), spirv.size(), descriptorSetLayoutBindings, pushConstantRanges);
+	ThrowIf(!SPRIVReflector::Reflect(spirv.data(), spirv.size(), descriptorSetLayoutBindings, pushConstantRanges, stage, &entryPoint),
+		"SPIR-V has no unique matching shader entry point");
 
     if (!identifierSize)
     {

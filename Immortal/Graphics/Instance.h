@@ -8,6 +8,7 @@ namespace Immortal
 {
 
 class Device;
+class PhysicalDevice;
 class IMMORTAL_API Instance : public IObject
 {
 public:
@@ -15,8 +16,15 @@ public:
 
 	virtual Device *CreateDevice(int deviceId) = 0;
 
+	virtual int EnumeratePhysicalDevice(uint32_t *numPhysicalDevice, PhysicalDevice **ppPhysicalDevice)
+	{
+		*numPhysicalDevice = 0;
+		return 0;
+	}
+
 public:
-	static Instance *CreateInstance(BackendAPI apiType, Window::Type windowType);
+	// applicationName is UTF-8; null/empty uses the executable name.
+	static Instance *CreateInstance(BackendAPI apiType, Window::Type windowType, const char *applicationName = nullptr);
 };
 
 using SuperInstance = Instance;

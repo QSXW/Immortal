@@ -28,7 +28,10 @@ Shader::Shader() :
     NonDispatchableHandle{},
     handle{},
     stage{},
-    pushConstant{}
+    pushConstant{},
+    resourceBindings{},
+    constantBufferStages{},
+    samplerStages{}
 {
 
 }
@@ -37,7 +40,10 @@ Shader::Shader(Device *device, const std::string &name, ShaderSourceType sourceT
     NonDispatchableHandle{ device },
     handle{},
     stage{ stage },
-    pushConstant{}
+    pushConstant{},
+    resourceBindings{},
+    constantBufferStages{},
+    samplerStages{}
 {
 	LoadByteCodesFromSource(name, stage, source, entryPoint);
 
@@ -89,6 +95,12 @@ Shader::~Shader()
 
 void Shader::Reflect(ID3D11ShaderReflection *shaderRelection)
 {
+	auto isPushConstant = [](const char *name) {
+		return !strcmp(name, "push_constant") ||
+		       !strcmp(name, "PushConstant") ||
+		       !strcmp(name, "$Globals");
+	};
+
 	D3D11_SHADER_DESC desc;
 	Check(shaderRelection->GetDesc(&desc));
 	for (size_t i = 0; i < desc.ConstantBuffers; i++)
@@ -97,11 +109,49 @@ void Shader::Reflect(ID3D11ShaderReflection *shaderRelection)
 		D3D11_SHADER_BUFFER_DESC bufferDesc;
 		Check(buffer->GetDesc(&bufferDesc));
 
-		if (!strcmp(bufferDesc.Name, "push_constant") ||
-			!strcmp(bufferDesc.Name, "$Globals"))
+		if (isPushConstant(bufferDesc.Name))
 		{
-			pushConstant.Binding = i;
+			D3D11_SHADER_INPUT_BIND_DESC inputDesc{};
+			Check(shaderRelection->GetResourceBindingDescByName(bufferDesc.Name, &inputDesc));
+			pushConstant.Binding = inputDesc.BindPoint;
 			pushConstant.Size = bufferDesc.Size;
+		}
+	}
+
+	for (uint32_t i = 0; i < desc.BoundResources; i++)
+	{
+		D3D11_SHADER_INPUT_BIND_DESC inputDesc{};
+		Check(shaderRelection->GetResourceBindingDesc(i, &inputDesc));
+		const uint32_t bindCount = inputDesc.BindCount > 0 ? inputDesc.BindCount : 1;
+		for (uint32_t offset = 0; offset < bindCount; offset++)
+		{
+			const uint32_t slot = inputDesc.BindPoint + offset;
+			if (inputDesc.Type == D3D_SIT_CBUFFER)
+			{
+				if (!isPushConstant(inputDesc.Name))
+				{
+					constantBufferStages[slot] |= stage;
+				}
+			}
+			else if (inputDesc.Type == D3D_SIT_SAMPLER)
+			{
+				samplerStages[slot] |= stage;
+			}
+			else
+			{
+				auto [it, inserted] = resourceBindings.emplace(slot, ResourceBinding{
+					.type = inputDesc.Type,
+					.stages = stage,
+				});
+				if (!inserted)
+				{
+					if (it->second.type != inputDesc.Type)
+					{
+						LOG::ERR("D3D11 shader slot {} aliases incompatible resource registers", slot);
+					}
+					it->second.stages |= stage;
+				}
+			}
 		}
 	}
 }

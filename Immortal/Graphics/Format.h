@@ -40,6 +40,11 @@ constexpr uint32_t BITS(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
     return a | b | c | d;
 }
 
+constexpr uint32_t BITS(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
+{
+	return a | b | c | d | e;
+}
+
 /**
  * @brief: FLOAT here represents 32-bits floating points
  *         INT represents 32-bits signed integers
@@ -51,9 +56,13 @@ public:
     {
         YUV     = BIT(16),
         NV      = BIT(17),
-        _10Bits = BIT(18),
-		_12Bits = BIT(19),
-        _16Bits = BIT(20),
+        YUYV    = BIT(18),
+        _10Bits = BIT(19),
+		_12Bits = BIT(20),
+        _16Bits = BIT(21),
+        _420    = BIT(22),
+        _422    = BIT(23),
+        _444    = BIT(24),
 
         None = 0,
         R8_UNORM,
@@ -120,7 +129,19 @@ public:
         R32G32B32A32_SFLOAT,
         Depth32F,
         Depth24Stencil8,
-        BayerLayerRGBG,
+        BayerLayerRGGB,
+        Matric4,
+        FLOAT8P,
+        R8_UINTP,
+        R16_SINTP,
+        R32_SINTP,
+        FLOAT16P,
+		FLOATP,
+        DOUBLE,
+        DOUBLEP,
+        R64_SINT,
+        R64_SINTP,
+        ARGB,
 
         R8        = R8_UNORM,
         RG8       = R8G8_UNORM,
@@ -139,25 +160,47 @@ public:
         VECTOR2   = R32G32_SFLOAT,
         VECTOR3   = R32G32B32_SFLOAT,
         VECTOR4   = R32G32B32A32_SFLOAT,
+ 
+        YUV420P   = BITS(YUV,                R64_SINTP + 1),
+        YUV422P   = BITS(YUV,                YUV420P + 1 ),
+        YUV444P   = BITS(YUV,                YUV420P + 2 ),
+        YUV420P10 = BITS(YUV,       _10Bits, YUV420P + 3 ),
+        YUV422P10 = BITS(YUV,       _10Bits, YUV420P + 4 ),
+        YUV444P10 = BITS(YUV,       _10Bits, YUV420P + 5 ),
+		YUV420P12 = BITS(YUV,       _12Bits, YUV420P + 6 ),
+		YUV422P12 = BITS(YUV,       _12Bits, YUV420P + 7 ),
+		YUV444P12 = BITS(YUV,       _12Bits, YUV420P + 8 ),
+        YUV420P16 = BITS(YUV,       _16Bits, YUV420P + 9 ),
+		YUV422P16 = BITS(YUV,       _16Bits, YUV420P + 10),
+		YUV444P16 = BITS(YUV,       _16Bits, YUV420P + 11),
+        NV12      = BITS(YUV, NV,            YUV420P + 12),
+        P010      = BITS(YUV, NV,   _10Bits, YUV420P + 13),
+		P012      = BITS(YUV, NV,   _12Bits, YUV420P + 14),
+        P016      = BITS(YUV, NV,   _16Bits, YUV420P + 15),
+        P210      = BITS(YUV, NV,   _10Bits, YUV420P + 16),
+		P212      = BITS(YUV, NV,   _12Bits, YUV420P + 17),
+        P216      = BITS(YUV, NV,   _16Bits, YUV420P + 18),
+        Y210      = BITS(YUV, YUYV, _10Bits, YUV420P + 19),
+		Y216      = BITS(YUV, YUYV, _16Bits, YUV420P + 20),
+        YUVA420P  = BITS(YUV,       _420,    YUV420P + 21),
 
-        YUV420P   = BITS(YUV,              BayerLayerRGBG + 1),
-        YUV422P   = BITS(YUV,              YUV420P + 1 ),
-        YUV444P   = BITS(YUV,              YUV420P + 2 ),
-        YUV420P10 = BITS(YUV,     _10Bits, YUV420P + 3 ),
-        YUV422P10 = BITS(YUV,     _10Bits, YUV420P + 4 ),
-        YUV444P10 = BITS(YUV,     _10Bits, YUV420P + 5 ),
-		YUV420P12 = BITS(YUV,     _12Bits, YUV420P + 6 ),
-		YUV422P12 = BITS(YUV,     _12Bits, YUV420P + 7 ),
-		YUV444P12 = BITS(YUV,     _12Bits, YUV420P + 8 ),
-        YUV420P16 = BITS(YUV,     _16Bits, YUV420P + 9 ),
-		YUV422P16 = BITS(YUV,     _16Bits, YUV420P + 10),
-		YUV444P16 = BITS(YUV,     _16Bits, YUV420P + 11),
-        NV12      = BITS(YUV, NV,          YUV420P + 12),
-        P010LE    = BITS(YUV, NV, _10Bits, YUV420P + 13),
-        P016LE    = BITS(YUV,     _16Bits, YUV420P + 14),
-        Y210      = BITS(YUV,     _10Bits, YUV420P + 15),
-		Y216      = BITS(YUV,     _16Bits, YUV420P + 16)
+        // Decoder-owned semiplanar formats with no one-to-one DXGI texture
+        // format.  The D3D12 backend exposes their planes as typed buffer
+        // SRVs over the CUDA/D3D12 shared heap.
+        NV16      = BITS(YUV, NV,            YUV420P + 22),
+        NV24      = BITS(YUV, NV,            YUV420P + 23),
+        P410      = BITS(YUV, NV,   _10Bits, YUV420P + 24),
+        P412      = BITS(YUV, NV,   _12Bits, YUV420P + 25),
+        P416      = BITS(YUV, NV,   _16Bits, YUV420P + 26),
+
+        // NVDEC's CUDA-pointer 4:4:4 output is MSB-aligned planar data. Keep
+        // it distinct from the ordinary little-endian low-bit-depth planar
+        // formats so the shader can apply the correct normalization.
+        YUV444P10MSB = BITS(YUV, _10Bits, YUV420P + 27),
+        YUV444P12MSB = BITS(YUV, _12Bits, YUV420P + 28)
     };
+
+    static constexpr ValueType HightBitDepth = ValueType(Format::_10Bits | Format::_12Bits | Format::_16Bits);
 
     Format() :
         v{ None }
@@ -198,6 +241,27 @@ public:
         return Format(ValueType(other.v & v));
     }
 
+    // Compare the logical format without invoking backend format conversions.
+    bool operator==(const Format &other) const
+    {
+        return v == other.v;
+    }
+
+    bool operator!=(const Format &other) const
+    {
+        return v != other.v;
+    }
+
+    bool operator==(const ValueType &other) const
+    {
+        return v == other;
+    }
+
+    bool operator!=(const ValueType &other) const
+	{
+		return v != other;
+	}
+
     int ComponentCount() const;
 
     int GetComponent() const;
@@ -209,6 +273,8 @@ public:
     size_t Size() const;
 
     size_t GetTexelSize() const;
+
+    const char *GetString() const;
 
     operator VkFormat() const;
 

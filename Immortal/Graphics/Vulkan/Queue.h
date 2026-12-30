@@ -9,6 +9,8 @@
 #include "Graphics/GPUEvent.h"
 #include "Graphics/Swapchain.h"
 
+#include <mutex>
+
 namespace Immortal
 {
 namespace Vulkan
@@ -23,56 +25,67 @@ public:
 public:
     VkResult Submit(uint32_t submitCount, VkSubmitInfo const *pSubmits, VkFence fence)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         return vkQueueSubmit(handle, submitCount, pSubmits, fence);
     }
 
     VkResult WaitIdle()
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         return vkQueueWaitIdle(handle);
     }
 
     VkResult BindSparse(uint32_t bindInfoCount, VkBindSparseInfo const *pBindInfo, VkFence fence)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         return vkQueueBindSparse(handle, bindInfoCount, pBindInfo, fence);
     }
 
     VkResult PresentKHR(VkPresentInfoKHR const *pPresentInfo)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         return vkQueuePresentKHR(handle, pPresentInfo);
     }
 
     void BeginDebugUtilsLabelEXT(VkDebugUtilsLabelEXT const *pLabelInfo)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         vkQueueBeginDebugUtilsLabelEXT(handle, pLabelInfo);
     }
 
     void EndDebugUtilsLabelEXT()
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         vkQueueEndDebugUtilsLabelEXT(handle);
     }
 
     void InsertDebugUtilsLabelEXT(VkDebugUtilsLabelEXT const *pLabelInfo)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         vkQueueInsertDebugUtilsLabelEXT(handle, pLabelInfo);
     }
 
     void GetCheckpointDataNV(uint32_t *pCheckpointDataCount, VkCheckpointDataNV *pCheckpointData)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         vkGetQueueCheckpointDataNV(handle, pCheckpointDataCount, pCheckpointData);
     }
 
     VkResult SetPerformanceConfigurationINTEL(VkPerformanceConfigurationINTEL configuration)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         return vkQueueSetPerformanceConfigurationINTEL(handle, configuration);
     }
 
     VkResult Submit2(uint32_t submitCount, VkSubmitInfo2 const *pSubmits, VkFence fence)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         return vkQueueSubmit2(handle, submitCount, pSubmits, fence);
     }
 
     void GetCheckpointData2NV(uint32_t *pCheckpointDataCount, VkCheckpointData2NV *pCheckpointData)
     {
+        std::lock_guard<std::recursive_mutex> lock{ mutex };
         vkGetQueueCheckpointData2NV(handle, pCheckpointDataCount, pCheckpointData);
     }
 
@@ -156,6 +169,11 @@ protected:
     VkQueueFamilyProperties properties{};
 
     std::atomic<bool> used;
+
+    // Queue wrappers may share the same VkQueue when no free queue exists.
+    // Keep synchronization with the native queue, not with an individual
+    // wrapper, so submissions from different threads are serialized too.
+    mutable std::recursive_mutex mutex;
 };
 
 class IMMORTAL_API Queue : public SuperQueue
@@ -187,20 +205,19 @@ public:
 
 	void Swap(Queue &other)
     {
-		std::swap(queue,                       other.queue                      );
-		std::swap(executionCompleteSemaphores, other.executionCompleteSemaphores);
-		std::swap(waitSemaphores,              other.waitSemaphores             );
-		std::swap(waitPipelineStageFlags,      other.waitPipelineStageFlags     );
+		std::swap(queue,                  other.queue                 );
+		std::swap(waitSemaphores,         other.waitSemaphores        );
+		std::swap(waitPipelineStageFlags, other.waitPipelineStageFlags);
     }
 
 protected:
 	DeviceQueue *queue;
 
-    std::vector<Semaphore> executionCompleteSemaphores;
-
     LightArray<VkSemaphore> waitSemaphores;
 
     LightArray<VkPipelineStageFlags> waitPipelineStageFlags;
+
+    std::recursive_mutex mutex;
 };
 
 }

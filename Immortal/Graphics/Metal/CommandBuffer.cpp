@@ -210,19 +210,17 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const fl
 	RenderTarget *renderTarget = InterpretAs<RenderTarget>(_renderTarget);
 
 	MTL::RenderPassDescriptor                     *renderPassDescriptor           = MTL::RenderPassDescriptor::renderPassDescriptor();
-	MTL::RenderPassColorAttachmentDescriptor      *colorAttachmentDescriptor      = MTL::RenderPassColorAttachmentDescriptor::alloc()->init();
 	MTL::RenderPassColorAttachmentDescriptorArray *colorAttachmentDescriptorArray = renderPassDescriptor->colorAttachments();
 	auto &colorAttachments = renderTarget->InternalGetColorAttachments();
 	for (size_t i = 0; i < colorAttachments.size(); i++)
 	{
+		MTL::RenderPassColorAttachmentDescriptor *colorAttachmentDescriptor = colorAttachmentDescriptorArray->object(i);
 		MTL::ClearColor clearColor = { pClearColor[0], pClearColor[1], pClearColor[2], pClearColor[3] };
 		colorAttachmentDescriptor->setClearColor(clearColor);
 		colorAttachmentDescriptor->setTexture(colorAttachments[i]);
 		colorAttachmentDescriptor->setLoadAction(MTL::LoadActionClear);
 		colorAttachmentDescriptor->setStoreAction(MTL::StoreActionStore);
-		colorAttachmentDescriptorArray->setObject(colorAttachmentDescriptor, i);
 	}
-	colorAttachmentDescriptor->autorelease();
 
 	const auto &depthAttachment = renderTarget->InternalGetDepthAttachment();
 	if (depthAttachment)
@@ -238,7 +236,10 @@ void CommandBuffer::BeginRenderTarget(SuperRenderTarget *_renderTarget, const fl
 
 	renderPassDescriptor->setRenderTargetWidth(renderTarget->GetWidth());
 	renderPassDescriptor->setRenderTargetHeight(renderTarget->GetHeight());
-	renderPassDescriptor->setRenderTargetArrayLength(colorAttachments[0].GetArrayLayers());
+	const uint32_t arrayLength = !colorAttachments.empty() ?
+		colorAttachments[0].GetArrayLayers() :
+		(depthAttachment ? depthAttachment.GetArrayLayers() : 1u);
+	renderPassDescriptor->setRenderTargetArrayLength(arrayLength);
 
 	EndCommandEncoder<MTL::BlitCommandEncoder>();
 	EndCommandEncoder<MTL::ComputeCommandEncoder>();

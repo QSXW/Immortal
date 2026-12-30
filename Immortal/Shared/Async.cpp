@@ -30,14 +30,21 @@ ThreadPool::ThreadPool(uint32_t numThreads) :
 					tasks.pop();
                 }
                 task();
-                taskRef--;
-				if (taskRef.load() == 0)
 				{
-					tasked.store(true);
-					tasked.notify_all();
+					std::lock_guard<std::mutex> lock{ mutex };
+					if (--taskRef == 0)
+					{
+						tasked.store(false, std::memory_order_release);
+						taskCondition.notify_all();
+					}
+				}
+				if (notify)
+				{
+					notify();
 				}
             }
             });
+		threads[i].SetDebugDescription("ThreadPool#" + std::to_string(i));
     }
 }
 
@@ -51,13 +58,16 @@ ThreadPool::~ThreadPool()
 
     for (auto &thread : threads)
     {
-        thread.join();
+        thread.Join();
     }
 }
 
 void ThreadPool::Join()
 {
-    tasked.wait(false);
+	std::unique_lock<std::mutex> lock{ mutex };
+	taskCondition.wait(lock, [this] {
+		return taskRef.load(std::memory_order_acquire) == 0;
+	});
 }
 
 void ThreadPool::RemoveTasks()
@@ -69,12 +79,18 @@ void ThreadPool::RemoveTasks()
 			tasks.pop();
 			taskRef--;
 		}
+		if (taskRef.load(std::memory_order_acquire) == 0)
+		{
+			tasked.store(false, std::memory_order_release);
+			taskCondition.notify_all();
+		}
     }
-    if (taskRef.load() == 0)
-    {
-		tasked.store(true);
-		tasked.notify_all();
-    }
+}
+
+void ThreadPool::StopAccepting()
+{
+	std::lock_guard<std::mutex> lock{ mutex };
+	accepting = false;
 }
 
 const std::atomic<uint32_t> &ThreadPool::TaskSize() const

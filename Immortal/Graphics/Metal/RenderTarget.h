@@ -23,6 +23,15 @@ public:
 public:
     RenderTarget(Device *device = nullptr);
 
+    RenderTarget(
+        Device *device,
+        uint32_t width,
+        uint32_t height,
+        const Format *pColorAttachmentFormats,
+        uint32_t colorAttachmentCount,
+        Format depthAttachmentFormat,
+        uint32_t sampleCount);
+
     virtual ~RenderTarget() override;
 
     virtual void Resize(uint32_t width, uint32_t height) override;
@@ -47,20 +56,41 @@ public:
 
     uint32_t GetWidth() const
     {
-		return attachments.color[0].GetWidth();
+		return width;
     }
 
     uint32_t GetHeight() const
     {
-		return attachments.color[0].GetHeight();
+		return height;
     }
 
     void Swap(RenderTarget &other)
     {
         std::swap(attachments, other.attachments);
+        std::swap(device, other.device);
+        std::swap(width, other.width);
+        std::swap(height, other.height);
+        std::swap(colorFormats, other.colorFormats);
+        std::swap(depthFormat, other.depthFormat);
+        std::swap(sampleCount, other.sampleCount);
     }
 
 protected:
+    void Construct(uint32_t width, uint32_t height);
+
+protected:
+    Device *device;
+
+    uint32_t width;
+
+    uint32_t height;
+
+    std::vector<Format> colorFormats;
+
+    Format depthFormat;
+
+    uint32_t sampleCount;
+
     struct
     {
         std::vector<Texture> color;

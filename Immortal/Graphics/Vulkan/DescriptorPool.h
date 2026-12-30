@@ -2,7 +2,9 @@
 
 #include "Common.h"
 
+#include <mutex>
 #include <queue>
+#include <unordered_map>
 
 namespace Immortal
 {
@@ -28,7 +30,7 @@ public:
 
     VkResult Allocate(const VkDescriptorSetLayout *pDescriptorSetLayout, VkDescriptorSet *pDescriptorSet, uint32_t count = 1);
 
-    void Free(VkDescriptorSet *pDescriptorSet, uint32_t size = 1);
+    void Free(VkDescriptorSetLayout layout, const VkDescriptorSet *pDescriptorSet, uint32_t size = 1);
 
     void Reset();
 
@@ -56,9 +58,11 @@ protected:
 
     std::vector<VkDescriptorPoolSize> poolSize;
 
-    std::queue<VkDescriptorSet> cache;
+    std::unordered_map<VkDescriptorSetLayout, std::queue<VkDescriptorSet>> cache;
 
     uint32_t allocatedCount = 0;
+
+    std::mutex mutex;
 };
 
 }

@@ -4,8 +4,10 @@
 #include "Algorithm/LightArray.h"
 #include "Graphics/RenderTarget.h"
 #include "Graphics/Pipeline.h"
-#include "Graphics/Shader.h"
+#include "Shader.h"
 #include "Handle.h"
+
+#include <unordered_map>
 
 namespace Immortal
 {
@@ -13,7 +15,6 @@ namespace D3D11
 {
 
 class Device;
-class Shader;
 class IMMORTAL_API Pipeline : public virtual SuperPipeline, public NonDispatchableHandle
 {
 public:
@@ -32,14 +33,56 @@ public:
 		return pushConstants[stage];
     }
 
+	D3D_SHADER_INPUT_TYPE GetResourceType(uint32_t slot) const
+	{
+		auto it = resourceBindings.find(slot);
+		return it != resourceBindings.end() ? it->second.type : D3D_SIT_TEXTURE;
+	}
+
+	ShaderStage GetResourceStages(uint32_t slot) const
+	{
+		auto it = resourceBindings.find(slot);
+		return it != resourceBindings.end() ? it->second.stages : GetDefaultStages();
+	}
+
+	ShaderStage GetConstantBufferStages(uint32_t slot) const
+	{
+		auto it = constantBufferStages.find(slot);
+		return it != constantBufferStages.end() ? it->second : GetDefaultStages();
+	}
+
+	ShaderStage GetSamplerStages(uint32_t slot) const
+	{
+		auto it = samplerStages.find(slot);
+		return it != samplerStages.end() ? it->second : GetDefaultStages();
+	}
+
     void Swap(Pipeline &other)
     {
 		NonDispatchableHandle::Swap(other);
 		std::swap(pushConstants, other.pushConstants);
+		std::swap(resourceBindings, other.resourceBindings);
+		std::swap(constantBufferStages, other.constantBufferStages);
+		std::swap(samplerStages, other.samplerStages);
     }
 
 protected:
+	static ShaderStage GetDefaultStages()
+	{
+		return ShaderStage::Vertex | ShaderStage::Pixel | ShaderStage::Compute;
+	}
+
+	void MergeResourceBindings(const Shader *shader);
+
+
+protected:
 	LightArray<D3D_PUSH_CONSTANT_DESC, PipelineStage::MaxTypes> pushConstants;
+
+	std::unordered_map<uint32_t, ResourceBinding> resourceBindings;
+
+	std::unordered_map<uint32_t, ShaderStage> constantBufferStages;
+
+	std::unordered_map<uint32_t, ShaderStage> samplerStages;
 };
 
 class IMMORTAL_API GraphicsPipeline : public Pipeline, public SuperGraphicsPipeline

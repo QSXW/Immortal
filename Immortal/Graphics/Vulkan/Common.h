@@ -20,6 +20,10 @@ namespace Vulkan
 #define VKCPP_SWAPPABLE(T) T(T &&other) : T{} { other.Swap(*this); } T &operator=(T &&other) { T(std::move(other)).Swap(*this); return *this; }  T(const T &) = delete; T &operator=(const T &) = delete;
 #define VKCPP_OPERATOR_HANDLE() Primitive Handle() const { return handle; } operator Primitive() const { return handle; } protected: Primitive handle{ VK_NULL_HANDLE }; public: operator bool() const { return handle != VK_NULL_HANDLE; }
 
+// HLSL t/u/s registers share one number space in the public descriptor API.
+// Keep Vulkan sampler bindings in a separate range so t0/u0 and s0 can coexist.
+constexpr uint32_t ShaderSamplerBindingOffset = 128;
+
 namespace Limit
 {
 
@@ -160,7 +164,15 @@ VkFormat SuitableDepthFormat(VkPhysicalDevice             physicalDevice,
 
 static inline bool IsDepthOnlyFormat(VkFormat format)
 {
-    return format == VK_FORMAT_D16_UNORM || format == VK_FORMAT_D32_SFLOAT || format == VK_FORMAT_D24_UNORM_S8_UINT;
+    return format == VK_FORMAT_D16_UNORM || format == VK_FORMAT_D32_SFLOAT;
+}
+
+static inline bool IsDepthFormat(VkFormat format)
+{
+	return IsDepthOnlyFormat(format) ||
+        format == VK_FORMAT_D24_UNORM_S8_UINT  ||
+        format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
+        format == VK_FORMAT_D16_UNORM_S8_UINT;
 }
 
 }

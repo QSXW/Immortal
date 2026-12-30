@@ -12,8 +12,11 @@ namespace D3D12
 {
 
 class Device;
+class DescriptorHeap;
 class Buffer : public SuperBuffer, public Resource, public NonDispatchableHandle
 {
+    static constexpr uint32_t ResourceDescriptorCount = D3D12_DESCRIPTOR_RANGE_TYPE_CBV + 1;
+
 public:
     using Super = SuperBuffer;
 
@@ -58,19 +61,28 @@ public:
 public:
 	Buffer();
 
-    Buffer(Device *device, Type type, const size_t size, const void *data = nullptr);
+    Buffer(Device *device, Type type, const size_t size, MemoryType memoryType = MemoryType::Host, uint32_t byteStride = 1);
 
     virtual ~Buffer() override;
 
     virtual Anonymous GetBackendHandle() const override;
 
+    virtual GpuVirtualAddress GetGpuVirtualAddress() override;
+
     virtual void Map(void **ppData, size_t size, uint64_t offset) override;
 
 	virtual void Unmap() override;
 
+    virtual void SetName(const char *name) override;
+
     template <class T>
 	HRESULT Map(T **data)
 	{
+		if (GetMemoryType() == MemoryType::Device)
+		{
+			*data = nullptr;
+			return E_ACCESSDENIED;
+		}
 		D3D12_RANGE range{ 0, GetSize() };
 		return resource->Map(0, &range, (void **)data);
 	}
@@ -91,10 +103,16 @@ public:
     }
 
 protected:
-    void Construct();
+    void Construct(MemoryType memoryType, uint32_t byteStride);
 
 protected:
     Descriptor descriptor;
+
+    DescriptorHeap *descriptorHeap;
+
+#ifdef IMMORTRAL_ENABLE_MEMORY_PROFILE
+    uint64_t memoryProfileToken = 0;
+#endif
 };
 
 }

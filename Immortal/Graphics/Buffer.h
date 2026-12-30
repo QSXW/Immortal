@@ -16,7 +16,7 @@ public:
 public:
 	Buffer();
 
-	Buffer(BufferType Type, size_t size);
+	Buffer(BufferType type, size_t size, MemoryType memoryType = MemoryType::Host);
 
     virtual ~Buffer() = default;
 
@@ -30,18 +30,43 @@ public:
 	 */
 	virtual Anonymous GetBackendHandle() const = 0;
 
+	virtual GpuVirtualAddress GetGpuVirtualAddress()
+	{
+		return 0;
+	}
+
     virtual void Map(void **ppData, size_t size, uint64_t offset) = 0;
 
     virtual void Unmap() = 0;
+
+	virtual void SetName(const char *name)
+	{
+
+	}
 
     const size_t &GetSize() const;
 
 	const Type &GetType() const;
 
+	MemoryType GetMemoryType() const;
+
+	void Fill(const void *data, size_t size, uint64_t offset);
+
+	void SetDebugName(const char *name);
+
 protected:
+	void Swap(Buffer &other)
+	{
+		std::swap(_size, other._size);
+		std::swap(_type, other._type);
+		std::swap(_memoryType, other._memoryType);
+	}
+
 	size_t _size;
 
 	BufferType _type;
+
+	MemoryType _memoryType;
 };
 
 using SuperBuffer = Buffer;
