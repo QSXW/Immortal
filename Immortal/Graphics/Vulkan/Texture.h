@@ -81,10 +81,7 @@ public:
     void Swap(Texture &other)
 	{
 		Image::Swap(other);
-		std::swap(_width,       other._width      );
-		std::swap(_height,      other._height     );
-		std::swap(_mipLevels,   other._mipLevels  );
-		std::swap(_arrayLayers, other._arrayLayers);
+		SuperTexture::Swap(other);
 		std::swap( view,        other.view        );
 		std::swap(storageMipViews, other.storageMipViews);
 	}
