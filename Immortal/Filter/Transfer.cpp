@@ -6,12 +6,14 @@
 
 #include "Transfer.h"
 #include "Vision/Common/SamplingFactor.h"
+#include "Vision/Image/IndexedPicture.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <vector>
 #include <glm/gtc/packing.hpp>
 
@@ -291,7 +293,8 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
         return;
     }
 
-    if (IsPackedRgb(format) || format == Format::R32G32B32A32_SFLOAT)
+    if (IsPackedRgb(format) || format == Format::R32G32B32A32_SFLOAT ||
+        (format == Format::R8_UINT && picture.GetProperty<Vision::PaletteProperty>()))
     {
         if (output.size() != 1 || !output[0] ||
             output[0]->GetWidth() != picture.GetWidth() ||
@@ -511,6 +514,7 @@ void TransferNode::Upload(const Picture &picture, AsyncComputeThread *asyncCompu
 static bool IsPackedRgb(Format format)
 {
     return format == Format::R8G8B8_UNORM ||
+        format == Format::R16G16B16_UNORM ||
         format == Format::R8G8B8_SRGB ||
         format == Format::B8G8R8_UNORM ||
         format == Format::B8G8R8_SRGB ||
@@ -523,6 +527,182 @@ static bool IsPackedRgb(Format format)
         format == Format::R16G16B16A16_UNORM ||
         format == Format::R16G16B16A16_SFLOAT;
 }
+
+template<class Sample, class Output>
+struct UnormUploadTable
+{
+    static constexpr size_t maximum = std::numeric_limits<Sample>::max();
+    Output values[maximum + 1];
+
+    UnormUploadTable()
+    {
+        for (size_t i = 0; i <= maximum; ++i)
+        {
+            const float value = float(i) / float(maximum);
+            if constexpr (std::is_same_v<Output, uint16_t>)
+                values[i] = glm::packHalf1x16(value);
+            else
+                values[i] = value;
+        }
+    }
+};
+
+template<class Sample, class Output, uint32_t Channels = 4>
+static void UploadUnormRow(uint8_t *dst, const uint8_t *src, uint32_t width)
+{
+    static const UnormUploadTable<Sample, Output> table;
+    for (uint32_t x = 0; x < width; ++x)
+    {
+        constexpr size_t bytes = Channels * sizeof(Sample);
+        Sample rgba[4]{ 0, 0, 0, std::numeric_limits<Sample>::max() };
+        std::memcpy(rgba, src + size_t(x) * bytes, bytes);
+        const Output pixel[4]{
+            table.values[rgba[0]], table.values[rgba[1]],
+            table.values[rgba[2]], table.values[rgba[3]] };
+        std::memcpy(dst + size_t(x) * sizeof(pixel), pixel, sizeof(pixel));
+    }
+}
+
+#ifdef _WIN32
+static Ref<Texture> UploadPackedRgbOnGpu(
+    const Picture &picture, AsyncComputeThread *thread, bool outputMipmaps,
+    Format outputFormat, const Vision::PaletteProperty *palette = nullptr)
+{
+    auto *device = Graphics::GetDevice();
+    const uint32_t width = picture.GetWidth();
+    const uint32_t height = picture.GetHeight();
+    if (width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+        return {};
+    const auto format = picture.GetFormat();
+    const bool rgb24 = format == Format::R8G8B8_UNORM;
+    const bool rgb48 = format == Format::R16G16B16_UNORM;
+    const uint32_t pitch = palette ? (width * palette->bitDepth + 7u) / 8u : width * uint32_t(format.GetTexelSize());
+    const uint32_t header[] = { palette ? palette->bitDepth : 0u, outputFormat == Format::R16G16B16A16_SFLOAT };
+    const size_t offset = (palette || rgb24 || rgb48 ? sizeof(header) : 0) + (palette ? sizeof(palette->rgba) : 0);
+    const size_t end = offset + size_t{ pitch } * height;
+    const size_t bytes = (end + 3u) & ~size_t{ 3 };
+    if (bytes / sizeof(uint32_t) > (size_t{ 1 } << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP))
+        return {};
+    Ref<Pipeline> pipeline;
+    Ref<Buffer> upload;
+    Ref<Texture> texture;
+    Ref<DescriptorSet> bindings;
+    try
+    {
+        const std::string name = palette ? "transfer.indexed_to_float" :
+            rgb24 ? "transfer.rgb24_to_float" : rgb48 ? "transfer.rgb48_to_float" : "transfer.rgba8_to_half";
+        pipeline = Graphics::GetPipeline(name);
+        if (!pipeline)
+        {
+            static constexpr char source[] = R"HLSL(
+                StructuredBuffer<uint> Source : register(t0);
+                RWTexture2D<float4> Output : register(u1);
+
+                [numthreads(32, 8, 1)]
+                void main(uint3 pos : SV_DispatchThreadID)
+                {
+                    uint width, height;
+                    Output.GetDimensions(width, height);
+                    if (pos.x >= width || pos.y >= height) return;
+#if defined(RGB48_INPUT)
+                    uint lane = 3u * (pos.y * width + pos.x);
+                    uint base = 2u + (lane >> 1);
+                    uint lo = Source[base], hi = Source[base + 1];
+                    uint3 rgb = (lane & 1u) ? uint3(lo >> 16, hi & 65535u, hi >> 16)
+                                            : uint3(lo & 65535u, lo >> 16, hi & 65535u);
+                    const float unit = 1.0 / 65536.0;
+                    float4 chunk = float4(rgb, 65535u) * unit;
+                    precise float4 tail = chunk + chunk * unit;
+                    precise float4 rgba = chunk + tail * unit;
+#else
+#if defined(INDEXED_INPUT)
+                    uint bits = Source[0];
+                    uint rowBytes = (width * bits + 7u) >> 3;
+                    uint xBit = pos.x * bits;
+                    uint offset = pos.y * rowBytes + (xBit >> 3);
+                    uint packed = Source[2 + 256 + (offset >> 2)];
+                    uint shift = (offset & 3u) * 8u + 8u - bits - (xBit & 7u);
+                    uint index = (packed >> shift) & ((1u << bits) - 1u);
+                    uint word = Source[2 + index];
+#elif defined(RGB24_INPUT)
+                    uint offset = 3u * (pos.y * width + pos.x);
+                    uint base = 2u + (offset >> 2);
+                    uint shift = (offset & 3u) * 8u;
+                    uint word = Source[base] >> shift;
+                    if (shift > 8u)
+                        word |= Source[base + 1] << (32u - shift);
+                    word |= 0xff000000u;
+#else
+                    uint word = Source[pos.y * width + pos.x];
+#endif
+                    uint4 channels = (word >> uint4(0, 8, 16, 24)) & 255u;
+#if defined(INDEXED_INPUT) || defined(RGB24_INPUT)
+                    const float unit = 1.0 / 16777216.0;
+                    float4 chunk = float4(channels * 0x010101u) * unit;
+                    precise float4 rgba = chunk + chunk * unit;
+#else
+                    float4 rgba = float4(channels) / 255.0;
+#endif
+#endif
+#if defined(INDEXED_INPUT) || defined(RGB24_INPUT) || defined(RGB48_INPUT)
+                    if (!Source[1])
+                    {
+                        Output[pos.xy] = rgba;
+                        return;
+                    }
+#endif
+                    Output[pos.xy] = asfloat((asuint(rgba) + 0x1000u) & 0xffffe000u);
+                }
+            )HLSL";
+            const ShaderMacro input{ palette ? "INDEXED_INPUT" : rgb24 ? "RGB24_INPUT" :
+                rgb48 ? "RGB48_INPUT" : "RGBA8_INPUT", "1" };
+            URef<Shader> shader = device->CreateShader(name, ShaderStage::Compute, source, "main",
+                &input, 1);
+            if (!shader) return {};
+            pipeline = device->CreateComputePipeline(shader);
+            if (!pipeline) return {};
+            Graphics::StorePipeline(name, pipeline);
+        }
+        bindings = device->CreateDescriptorSet(pipeline);
+        if (!bindings) return {};
+        upload = device->CreateBuffer(BufferType::Storage, bytes, MemoryType::Host, uint32_t{ sizeof(uint32_t) });
+        if (!upload) return {};
+        uint8_t *mapped = nullptr;
+        upload->Map(reinterpret_cast<void **>(&mapped), bytes, 0);
+        if (!mapped) return {};
+        if (offset)
+            std::memcpy(mapped, header, sizeof(header));
+        if (palette)
+            std::memcpy(mapped + sizeof(header), palette->rgba, sizeof(palette->rgba));
+        Graphics::MemoryCopyImage(mapped + offset, pitch, picture.GetData(), picture.GetStride(),
+            picture.GetFormat(), palette ? pitch : width, height);
+        if (bytes > end)
+            std::memset(mapped + end, 0, bytes - end);
+        upload->Unmap();
+        texture = device->CreateTexture(outputFormat, width, height,
+            outputMipmaps ? Texture::CalculateMipmapLevels(width, height) : 1, 1, TextureType::Storage);
+        if (!texture) return {};
+        bindings->Set(0, upload);
+        bindings->Set(1, texture);
+    }
+    catch (const std::exception &error)
+    {
+        LOG::WARN("Packed image GPU upload unavailable, using CPU conversion: {}", error.what());
+        return {};
+    }
+    thread->Execute<RecordingTask>([pipeline, bindings, texture, width, height](CommandBuffer *commandBuffer) {
+        if (!commandBuffer) return;
+        commandBuffer->SetImageLayout(texture, ImageLayout::General, PipelineStage::All, PipelineStage::ComputeShading);
+        commandBuffer->SetPipeline(pipeline);
+        commandBuffer->SetDescriptorSet(bindings);
+        commandBuffer->Dispatch((width + 31) / 32, (height + 7) / 8, 1);
+        if (texture->GetMipLevels() > 1)
+            commandBuffer->GenerateMipMaps(texture, Filter::Linear);
+    });
+    thread->Execute<ExecutionCompletedTask>([pipeline, bindings, upload, texture] {});
+    return texture;
+}
+#endif
 
 static Ref<Texture> UploadPackedRgbAsFloat(
     const Picture &picture,
@@ -537,12 +717,32 @@ static Ref<Texture> UploadPackedRgbAsFloat(
     }
 
     const Format format = picture.GetFormat();
-    const bool sixteenBit = format == Format::RGBA16 ||
+    if (format == Format::R8_UINT)
+    {
+        const auto *palette = picture.GetProperty<Vision::PaletteProperty>();
+        if (!palette) return {};
+        const uint32_t bits = palette->bitDepth;
+        if (!Vision::ValidIndexDepth(bits) || !palette->count || palette->count > (1u << bits) ||
+            (uint64_t{ picture.GetWidth() } * bits + 7u) / 8u > picture.GetStride())
+            return {};
+#ifdef _WIN32
+        if (Graphics::GetDevice()->GetBackendAPI() == BackendAPI::D3D12)
+        {
+            if (auto texture = UploadPackedRgbOnGpu(picture, asyncComputeThread, outputMipmaps, outputFormat, palette))
+                return texture;
+        }
+#endif
+        const Picture rgba = Vision::ExpandIndexedPicture(picture);
+        if (!rgba || rgba.GetFormat() != Format::RGBA8) return {};
+        return UploadPackedRgbAsFloat(rgba, asyncComputeThread, outputMipmaps, outputFormat);
+    }
+    const bool rgb48 = format == Format::R16G16B16_UNORM;
+    const bool sixteenBit = rgb48 || format == Format::RGBA16 ||
         format == Format::R16G16B16A16_UNORM;
     const bool sourceFloat = format == Format::R16G16B16A16_SFLOAT;
     const bool sourceFloat32 = format == Format::R32G32B32A32_SFLOAT;
     const bool outputHalf = outputFormat == Format::R16G16B16A16_SFLOAT;
-    const bool threeChannel = format == Format::R8G8B8_UNORM || format == Format::R8G8B8_SRGB ||
+    const bool threeChannel = rgb48 || format == Format::R8G8B8_UNORM || format == Format::R8G8B8_SRGB ||
         format == Format::B8G8R8_UNORM || format == Format::B8G8R8_SRGB;
     const uint32_t sourceChannels = threeChannel ? 3u : 4u;
     const uint32_t sourceBytes = sourceChannels * (sourceFloat32 ? sizeof(float) : (sourceFloat || sixteenBit)
@@ -560,6 +760,16 @@ static Ref<Texture> UploadPackedRgbAsFloat(
     {
         return {};
     }
+#ifdef _WIN32
+    const size_t pixels = size_t{ picture.GetWidth() } * picture.GetHeight();
+    if ((format == Format::R8G8B8_UNORM || rgb48 || (format == Format::RGBA8 && outputHalf)) &&
+        !picture.GetTimebase().numerator && pixels >= 4u * 1024 * 1024 &&
+        Graphics::GetDevice()->GetBackendAPI() == BackendAPI::D3D12)
+    {
+        if (auto texture = UploadPackedRgbOnGpu(picture, asyncComputeThread, outputMipmaps, outputFormat))
+            return texture;
+    }
+#endif
     const uint32_t uploadPitch = static_cast<uint32_t>(alignedRowBytes);
     const size_t uploadSize = alignedRowBytes * picture.GetHeight();
     const Ref<Buffer> uploadBuffer = Graphics::GetCachedBuffer(BufferType::TransferSource, uploadSize);
@@ -580,6 +790,19 @@ static Ref<Texture> UploadPackedRgbAsFloat(
     for (uint32_t y = 0; y < picture.GetHeight(); ++y)
     {
         const uint8_t *row = picture.GetData() + size_t{ y } * picture.GetStride();
+        uint8_t *targetRow = mapped + size_t{ y } * uploadPitch;
+        if (format == Format::RGBA8)
+        {
+            if (outputHalf) UploadUnormRow<uint8_t, uint16_t>(targetRow, row, picture.GetWidth());
+            else UploadUnormRow<uint8_t, float>(targetRow, row, picture.GetWidth());
+            continue;
+        }
+        if (sixteenBit && outputHalf)
+        {
+            if (rgb48) UploadUnormRow<uint16_t, uint16_t, 3>(targetRow, row, picture.GetWidth());
+            else UploadUnormRow<uint16_t, uint16_t>(targetRow, row, picture.GetWidth());
+            continue;
+        }
         for (uint32_t x = 0; x < picture.GetWidth(); ++x)
         {
             const uint8_t *source = row + size_t{ x } * sourceBytes;
@@ -599,8 +822,8 @@ static Ref<Texture> UploadPackedRgbAsFloat(
             }
             else if (sixteenBit)
             {
-                uint16_t values[4]{};
-                std::memcpy(values, source, sizeof(values));
+                uint16_t values[4]{ 0, 0, 0, 65535 };
+                std::memcpy(values, source, sourceBytes);
                 destination[0] = values[0] / 65535.0f;
                 destination[1] = values[1] / 65535.0f;
                 destination[2] = values[2] / 65535.0f;
@@ -617,7 +840,7 @@ static Ref<Texture> UploadPackedRgbAsFloat(
                 destination[2] = values[argb ? 3 : (bgr ? 0 : 2)] / 255.0f;
                 destination[3] = threeChannel ? 1.0f : values[argb ? 0 : 3] / 255.0f;
             }
-            uint8_t *target = mapped + size_t{ y } * uploadPitch + size_t{ x } * pixelBytes;
+            uint8_t *target = targetRow + size_t{ x } * pixelBytes;
             if (outputHalf)
             {
                 const uint16_t packed[4]{
