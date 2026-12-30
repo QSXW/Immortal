@@ -1,4 +1,5 @@
 #include "Raw.h"
+#include "Vision/Processing/ScaleSimd.h"
 
 #include <libraw/libraw.h>
 #include <libraw/libraw_internal.h>
@@ -14,20 +15,34 @@ concept SampleType = std::is_same_v<T, uint8_t> || std::is_same_v<T, uint16_t>;
 
 unsigned short curve[0x10000];
 template <SampleType T>
-void ReadPixelsToPicture(uint8_t *_dst, int dstStride, T *pixels, uint32_t width, uint32_t height, int channels)
+static bool ReadPixelsToPicture(Picture &dst, const libraw_processed_image_t &image)
 {
-    for (int i = 0; i < height; i++)
+    const size_t channels = image.colors;
+    if (!dst.GetData() || image.bits != sizeof(T) * 8 ||
+        (channels != 1 && channels != 3 && channels != 4) ||
+        uint64_t(image.width) * image.height * channels * sizeof(T) > image.data_size)
     {
-        T *src = &pixels[i * width * channels];
-		T *dst = (T *)&_dst[i * dstStride];
-        for (int j = 0; j < width; j++, dst += 4, src += 3)
+        return false;
+    }
+    if (channels == 3)
+    {
+        return ScaleSimd::ExpandRgb(dst.GetData(), dst.GetStride(), image.data,
+                                    size_t(image.width) * 3 * sizeof(T), image.width, image.height, sizeof(T));
+    }
+
+    for (size_t y = 0; y < image.height; ++y)
+    {
+        const auto *input = reinterpret_cast<const T *>(image.data) + y * image.width * channels;
+        auto *output = reinterpret_cast<T *>(dst.GetData() + y * dst.GetStride());
+        for (size_t x = 0; x < image.width; ++x, input += channels, output += 4)
         {
-			dst[0] = src[0];
-			dst[1] = src[1];
-			dst[2] = src[2];
-            dst[3] = T(-1);
+            output[0] = input[0];
+            output[1] = channels == 1 ? input[0] : input[1];
+            output[2] = channels == 1 ? input[0] : input[2];
+            output[3] = T(-1);
         }
     }
+    return true;
 }
 
 RawCodec::RawCodec(Format outputFormat, int scale) :
@@ -99,19 +114,17 @@ CodecError RawCodec::Decode(const CodedFrame &codedFrame)
 			return CodecError::ExternalFailed;
 		}
 
-		if (format == Format::RGBA16)
-		{
-		    picture = Picture{ image->width, image->height, Format::RGBA16, true };
-			ReadPixelsToPicture<uint16_t>(picture.GetData(), picture.GetStride(0), (uint16_t *)image->data, image->width, image->height, image->colors);
-		}
-		else
-		{
-			picture = Picture{ image->width, image->height, Format::RGBA8, true };
-			ReadPixelsToPicture<uint8_t>(picture.GetData(), picture.GetStride(0), image->data, image->width, image->height, image->colors);
-		}
-
+		picture = Picture{ image->width, image->height, format, true };
+		const bool converted = format == Format::RGBA16
+			? ReadPixelsToPicture<uint16_t>(picture, *image)
+			: ReadPixelsToPicture<uint8_t>(picture, *image);
 		LibRaw::dcraw_clear_mem(image);
-        processor->recycle();
+		processor->recycle();
+		if (!converted)
+		{
+			picture = {};
+			return CodecError::CorruptStream;
+		}
     }
 	else
 	{
@@ -402,17 +415,18 @@ Picture RawCodec::DecodeThumbnail(const CodedFrame &codedFrame)
 	}
 	else if (thumbnail.tformat == LIBRAW_THUMBNAIL_BITMAP)
 	{
-		Picture picture{thumbnail.twidth, thumbnail.theight, Format::RGBA8, true};
-		for (int y = 0; y < thumbnail.theight; y++)
+		if (!thumbnail.thumb || (thumbnail.tcolors && thumbnail.tcolors != 3) ||
+			uint64_t(thumbnail.twidth) * thumbnail.theight * 3 > thumbnail.tlength)
 		{
-			uint8_t *src = (uint8_t *)&thumbnail.thumb[y * thumbnail.twidth * 3];
-			uint8_t *dst = (uint8_t *) &picture.GetData()[y * picture.GetStride(0)];
-			for (int x = 0; x < thumbnail.twidth; x++, src += 3, dst += 4)
-			{
-				*(uint32_t *)dst = *(uint32_t *)src & 0x00ffffff | 0xff000000;
-			}
+			return {};
 		}
-
+		Picture picture{ thumbnail.twidth, thumbnail.theight, Format::RGBA8, true };
+		if (!ScaleSimd::ExpandRgb(picture.GetData(), picture.GetStride(),
+			reinterpret_cast<const uint8_t *>(thumbnail.thumb), size_t(thumbnail.twidth) * 3,
+			thumbnail.twidth, thumbnail.theight, 1))
+		{
+			return {};
+		}
 		return picture;
 	}
 

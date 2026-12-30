@@ -1,6 +1,7 @@
 #include "GprCodec.h"
 
 #include "Raw.h"
+#include "Vision/Processing/ScaleSimd.h"
 
 #include <gpr.h>
 
@@ -347,18 +348,11 @@ CodecError GprCodec::DecodeThumbnail(
             return CodecError::OutOfMemory;
         }
 
-        const uint8_t *source = static_cast<const uint8_t *>(rgb.buffer);
-        for (uint32_t y = 0; y < thumbnail.GetHeight(); ++y)
+        if (!ScaleSimd::ExpandRgb(thumbnail.GetData(), thumbnail.GetStride(),
+                                  static_cast<const uint8_t *>(rgb.buffer), size_t(rgb.width) * 3,
+                                  thumbnail.GetWidth(), thumbnail.GetHeight(), 1))
         {
-            const uint8_t *sourceRow = source + size_t{ y } * thumbnail.GetWidth() * 3;
-            uint8_t *destination = thumbnail.GetData() + size_t{ y } * thumbnail.GetStride();
-            for (uint32_t x = 0; x < thumbnail.GetWidth(); ++x)
-            {
-                destination[x * 4 + 0] = sourceRow[x * 3 + 0];
-                destination[x * 4 + 1] = sourceRow[x * 3 + 1];
-                destination[x * 4 + 2] = sourceRow[x * 3 + 2];
-                destination[x * 4 + 3] = 255;
-            }
+            return CodecError::CorruptStream;
         }
         thumbnail.SetFlags(PictureFlags::FullRange);
         SetGprDisplayOrientation(
