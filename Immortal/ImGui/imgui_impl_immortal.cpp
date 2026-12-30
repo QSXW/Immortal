@@ -357,7 +357,13 @@ float stretch(float low, float high, float x)
     return clamp((x-low)/(high-low), 0.0, 1.0);
 }
 
-float msdfSmoothingWidth(float2 uv, float pixelRange)
+float msdfSample(float2 uv)
+{
+    float3 msd = texture0.SampleLevel(sampler0, uv, 0.0).rgb;
+    return median(msd.r, msd.g, msd.b);
+}
+
+float msdfScreenRange(float2 uv, float pixelRange, out float2 quarterPixel)
 {
     uint textureWidth, textureHeight;
     texture0.GetDimensions(textureWidth, textureHeight);
@@ -365,9 +371,10 @@ float msdfSmoothingWidth(float2 uv, float pixelRange)
     float2 uvDy = ddy(uv);
     float2 uvGradient = float2(length(float2(uvDx.x, uvDy.x)), length(float2(uvDx.y, uvDy.y)));
     float2 screenTexSize = 1.0 / max(uvGradient, float2(0.00000001, 0.00000001));
-    float2 unitRange = pixelRange / float2(textureWidth, textureHeight);
-    float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-    return 0.5 / screenPxRange;
+    float2 texel = 1.0 / float2(textureWidth, textureHeight);
+    quarterPixel = min(0.25 * uvGradient, texel);
+    float2 unitRange = pixelRange * texel;
+    return max(0.5 * dot(unitRange, screenTexSize), 1.0);
 }
 
 [earlydepthstencil] float4 PSMain(PS_INPUT input) : SV_Target
@@ -382,14 +389,23 @@ float msdfSmoothingWidth(float2 uv, float pixelRange)
     }
     else
     {
-        float3 msd = texture0.Sample(sampler0, input.uv).rgb;
-        distance = median(msd.r, msd.g, msd.b);
         // Negative w carries the glyph's atlas distance range, not an AA width.
         if (input.w < 0.0)
         {
-            input.w = msdfSmoothingWidth(input.uv, -input.w);
+            float2 q;
+            float rangePx = msdfScreenRange(input.uv, -input.w, q);
+            if (input.a == input.b && rangePx < 6.0)
+            {
+                float2 off = float2(q.x, -q.y);
+                float4 d = float4(msdfSample(input.uv - q), msdfSample(input.uv + q),
+                                  msdfSample(input.uv - off), msdfSample(input.uv + off));
+                float4 coverage = saturate(0.5 + (2.0 * rangePx) * (d - input.a));
+                return float4(input.innerColor.rgb, input.innerColor.a * dot(coverage, float4(0.25, 0.25, 0.25, 0.25)));
+            }
+            input.w = 0.5 / rangePx;
             input.b = clamp(input.b, input.w, input.a);
         }
+        distance = msdfSample(input.uv);
     }
     if (distance >= input.a + input.w) return input.innerColor;
     if (distance <= input.b - input.w) discard;
@@ -464,15 +480,22 @@ float msdfSmoothingWidth(float2 uv, float pixelRange)
             return clamp((x-low)/(high-low), 0.0, 1.0);
         }
 
-        float msdfSmoothingWidth(vec2 uv, float pixelRange)
+        float msdfSample(vec2 uv)
+        {
+            vec3 msd = textureLod(Texture, uv, 0.0).rgb;
+            return median(msd.r, msd.g, msd.b);
+        }
+
+        float msdfScreenRange(vec2 uv, float pixelRange, out vec2 quarterPixel)
         {
             vec2 uvDx = dFdx(uv);
             vec2 uvDy = dFdy(uv);
             vec2 uvGradient = vec2(length(vec2(uvDx.x, uvDy.x)), length(vec2(uvDx.y, uvDy.y)));
             vec2 screenTexSize = 1.0 / max(uvGradient, vec2(0.00000001));
-            vec2 unitRange = pixelRange / vec2(textureSize(Texture, 0));
-            float screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
-            return 0.5 / screenPxRange;
+            vec2 texel = 1.0 / vec2(textureSize(Texture, 0));
+            quarterPixel = min(0.25 * uvGradient, texel);
+            vec2 unitRange = pixelRange * texel;
+            return max(0.5 * dot(unitRange, screenTexSize), 1.0);
         }
 
         void main()
@@ -493,13 +516,23 @@ float msdfSmoothingWidth(float2 uv, float pixelRange)
             }
             else
             {
-                vec3 msd = texture(Texture, Frag_UV).rgb;
-                distance = median(msd.r, msd.g, msd.b);
                 if (w < 0.0)
                 {
-                    w = msdfSmoothingWidth(Frag_UV, -w);
+                    vec2 q;
+                    float rangePx = msdfScreenRange(Frag_UV, -w, q);
+                    if (a == b && rangePx < 6.0)
+                    {
+                        vec2 off = vec2(q.x, -q.y);
+                        vec4 d = vec4(msdfSample(Frag_UV - q), msdfSample(Frag_UV + q),
+                                      msdfSample(Frag_UV - off), msdfSample(Frag_UV + off));
+                        vec4 coverage = clamp(0.5 + (2.0 * rangePx) * (d - a), 0.0, 1.0);
+                        Out_Color = vec4(Frag_InnerColor.rgb, Frag_InnerColor.a * dot(coverage, vec4(0.25)));
+                        return;
+                    }
+                    w = 0.5 / rangePx;
                     b = clamp(b, w, a);
                 }
+                distance = msdfSample(Frag_UV);
             }
             if (distance >= a + w)
             {
