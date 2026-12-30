@@ -60,7 +60,6 @@ std::shared_ptr<FilterGraphComponent> FilterGraphComponent::CreateExecutionSnaps
     snapshot->outputMipmaps = outputMipmaps;
     snapshot->pictureWorkingColorTransformAdded = pictureWorkingColorTransformAdded;
     snapshot->pictureDisplayTransformAdded = pictureDisplayTransformAdded;
-
     // Keep it across parameter snapshots to avoid full-image allocation churn.
     snapshot->completedTextureCache = completedTextureCache;
     snapshot->previewCaching = previewCaching;
@@ -206,9 +205,6 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
     {
         executionNodes.emplace_back(outputTransformNode);
     }
-
-
-
     size_t firstExecutionNode = 0;
     size_t baseLength = 0;
     std::vector<Ref<Texture>> baseOutputs;
@@ -236,8 +232,6 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
         if (commonPrefix == executionNodes.size() && commonPrefix == cache->previewState.size() &&
             (baseLength == 0 || reusableBase) && !cache->previewOutputs.empty())
         {
-
-
             output = cache->previewOutputs;
             return;
         }
@@ -408,15 +402,23 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
             }
         }
     };
+    Ref<Texture> comparison;
     for (size_t i = firstExecutionNode; i < executionNodes.size(); ++i)
     {
-        executeNode(executionNodes[i], i == displayProducerIndex);
+        const bool split = !cachePreview && cache->recyclePresentation && previewBaseNode &&
+            executionNodes[i] == previewBaseNode;
+        executeNode(executionNodes[i], i == displayProducerIndex || (split && outputMipmaps));
+        if (split && nextInputs.size() == 1 && nextInputs.front())
+        {
+            comparison = nextInputs.front();
+            if (resources->ownedTextures.erase(comparison.Get()))
+                resources->retainedTextures.push_back(comparison);
+        }
         if (cachePreview && !executionNodes[i]->CanCacheExecutionResult())
             previewState[i] = nullptr;
         if (cachePreview && i + 1 == baseLength)
         {
             baseOutputs = nextInputs;
-
             for (const auto &texture : baseOutputs)
                 if (resources->ownedTextures.erase(texture.Get()) != 0)
                     resources->retainedTextures.push_back(texture);
@@ -424,8 +426,6 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
         if (cachePreview && i + 1 == checkpointLength)
         {
             checkpointOutputs = nextInputs;
-
-
             for (const auto &texture : checkpointOutputs)
                 if (resources->ownedTextures.erase(texture.Get()) != 0)
                     resources->retainedTextures.push_back(texture);
@@ -436,12 +436,9 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
     // as-is; allocating and copying another full-size image just to add mips
     // increases latency and the peak working set on large photographs.
 
-    for (const auto &out : nextInputs)
-    {
+    auto publish = [&](const Ref<Texture> &out) {
         if (!out || writtenOutputs.find(out.Get()) == writtenOutputs.end())
-        {
-            continue;
-        }
+            return;
         Ref<Texture> taskOutput = out;
         if (outputMipmaps && taskOutput->GetMipLevels() > 1)
         {
@@ -470,13 +467,12 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
         });
         if (profileCallback)
             profileCallback("publish_barrier", nullptr, false, asyncComputeThread);
-    }
+    };
+    for (const auto &out : nextInputs) publish(out);
+    if (comparison && std::find(nextInputs.begin(), nextInputs.end(), comparison) == nextInputs.end())
+        publish(comparison);
 
     output = nextInputs;
-
-
-
-
     asyncComputeThread->Execute<ExecutionCompletedTask>([
         resources, cache, cacheGeneration, retainPreview = cachePreview,
         baseLength, baseOutputs = std::move(baseOutputs),
@@ -494,8 +490,6 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
         for (auto &texture : resources->reusableTextures)
         {
             const TextureType type = resources->textureTypes.at(texture.Get());
-
-
             const size_t limit = retainPreview ? 4 : 2;
             if (retainPreview && std::count_if(cache->textures.begin(), cache->textures.end(),
                 [&](const CachedTexture &entry) { return sameShape(entry, texture, type); }) >= 2)
@@ -508,7 +502,7 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
                 cache->textures.erase(cache->textures.begin());
             cache->textures.push_back({std::move(texture), type});
         }
-        if (retainPreview)
+        if (retainPreview || cache->recyclePresentation)
         {
             std::vector<Ref<Texture>> retained = std::move(resources->retainedTextures);
             for (const auto &texture : completedOutputs)
@@ -517,24 +511,17 @@ void FilterGraphComponent::Execute(const std::vector<Ref<Texture>> &input, Async
                     retained.push_back(texture);
             for (const auto &texture : retained)
             {
-
-
-
-
-
-
-
-
                 size_t idleTextures = 0;
                 auto &pool = cache->presentationTextures;
                 for (auto it = pool.end(); it != pool.begin();)
                 {
                     --it;
-                    if (it->texture->RefCount() == 1 && ++idleTextures > 2)
+                    if (it->texture->RefCount() == 1 && ++idleTextures > (retainPreview ? 2u : 1u))
                         it = pool.erase(it);
                 }
                 pool.push_back({texture, resources->textureTypes.at(texture.Get())});
             }
+            if (!retainPreview) return;
             cache->previewState = std::move(previewState);
             cache->baseOutputs = std::move(baseOutputs);
             cache->baseLength = cache->baseOutputs.empty() ? 0 : baseLength;
@@ -596,8 +583,6 @@ Ref<Texture> FilterGraphComponent::AcquireTexture(
     }
     if (completedTexture)
     {
-
-
         completedTexture->WaitLockRelease();
         resources.ownedTextures.insert(completedTexture.Get());
         resources.producers[completedTexture.Get()] = producer;

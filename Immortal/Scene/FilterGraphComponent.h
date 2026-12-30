@@ -34,19 +34,9 @@ public:
 
     std::shared_ptr<FilterGraphComponent> CreateExecutionSnapshot() const;
 
-
-
     void SetPreviewCaching(bool value) { previewCaching = value; }
-
-
     void SetPreviewBaseNode(const Ref<FilterNode> &node) { previewBaseNode = node; }
-
-
     void ResetPreviewCache() { completedTextureCache = std::make_shared<CompletedTextureCache>(); }
-
-
-
-
 
     using ProfileCallback = std::function<void(const char *, const FilterNode *, bool, AsyncComputeThread *)>;
     ProfileCallback profileCallback;
@@ -189,8 +179,6 @@ public:
     struct ExecutionResources
     {
         std::vector<Ref<Texture>> reusableTextures;
-
-
         std::vector<Ref<Texture>> retainedTextures;
         std::unordered_set<Texture *> ownedTextures;
         std::unordered_map<Texture *, FilterNode *> producers;
@@ -207,11 +195,10 @@ public:
     {
         std::mutex mutex;
         std::vector<CachedTexture> textures;
-
-
         std::vector<CachedTexture> presentationTextures;
         uint64_t textureAllocations = 0;
         uint64_t textureReuses = 0;
+        bool recyclePresentation = false;
         Ref<Texture> previewSource;
         Format previewFormat = Format::None;
         bool previewMipmaps = true;
@@ -228,8 +215,6 @@ public:
     };
 
     bool previewCaching = false;
-
-
 
     std::shared_ptr<CompletedTextureCache> completedTextureCache =
         std::make_shared<CompletedTextureCache>();
