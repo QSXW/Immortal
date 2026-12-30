@@ -45,7 +45,8 @@ Device::Device(PhysicalDevice *physicalDevice) :
 {
 	Instance *instance = InterpretAs<Instance>(physicalDevice->GetInstance());
 
-	uint32_t deviceFlags = 0;
+	// Allow Direct2D to share BGRA render targets on this device.
+	uint32_t deviceFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef _DEBUG
 	deviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
