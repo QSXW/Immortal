@@ -128,6 +128,7 @@ set(VULKAN_VIDEO_FILES
 list(TRANSFORM VULKAN_VIDEO_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Video/Vulkan/")
 
 set(PROCESSING_FILES
+    ParallelScale.h
     ColorSpace.cpp
     ColorSpace.h
     Scale.cpp
@@ -168,6 +169,28 @@ set(VISION_FILES
 
 add_library(${PROJECT_NAME} STATIC ${VISION_FILES})
 
+add_library(ImmortalScaleSIMD STATIC Processing/ScaleSimd.cpp Processing/ScaleSimd.h)
+set_target_properties(ImmortalScaleSIMD PROPERTIES UNITY_BUILD OFF
+    INTERPROCEDURAL_OPTIMIZATION OFF DISABLE_PRECOMPILE_HEADERS ON POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(ImmortalScaleSIMD PRIVATE /GL-)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(ImmortalScaleSIMD PRIVATE -fno-lto)
+endif()
+if(TARGET FFmpeg AND ((MSVC AND MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64") OR
+    (NOT MSVC AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$"
+        AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")))
+    target_sources(ImmortalScaleSIMD PRIVATE Processing/ScaleSimdSSSE3.cpp Processing/ScaleSimdAVX2.cpp)
+    target_link_libraries(ImmortalScaleSIMD PRIVATE FFmpeg)
+    target_compile_definitions(ImmortalScaleSIMD PRIVATE IMMORTAL_SCALE_X86=1)
+    if(MSVC)
+        set_source_files_properties(Processing/ScaleSimdAVX2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    else()
+        set_source_files_properties(Processing/ScaleSimdSSSE3.cpp PROPERTIES COMPILE_OPTIONS "-mssse3")
+        set_source_files_properties(Processing/ScaleSimdAVX2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
+endif()
+target_link_libraries(${PROJECT_NAME} PRIVATE ImmortalScaleSIMD)
 target_link_libraries(${PROJECT_NAME} PRIVATE
     PUBLIC
         ImmortalConfig

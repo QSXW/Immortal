@@ -6,12 +6,16 @@
 
 
 #include "Scale.h"
+#include "ScaleSimd.h"
 #include "Common/SamplingFactor.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <memory>
+#include <new>
 #include <type_traits>
 
 namespace Immortal
@@ -410,33 +414,90 @@ bool TNearestInterpolateLayoutIsValid(const T *dst, size_t dstStride, const T *s
 		TScalePlaneLayoutIsValid<T, offset, elements>(src, srcStride, srcWidth, srcHeight);
 }
 
-template <class T, size_t offset = 0, size_t elements = 1>
+template <class T, size_t elements = 1>
 bool TNearestInterpolate(T *dst, size_t dstStride, const T *src, size_t srcStride, uint32_t dstWidth, uint32_t dstHeight, uint32_t srcWidth, uint32_t srcHeight)
 {
-	if (!TNearestInterpolateLayoutIsValid<T, offset, elements>(dst, dstStride, src, srcStride, dstWidth, dstHeight, srcWidth, srcHeight))
+	if (!TNearestInterpolateLayoutIsValid<T, elements - 1, elements>(dst, dstStride, src, srcStride, dstWidth, dstHeight, srcWidth, srcHeight))
 	{
 		return false;
 	}
 
-	dstStride /= sizeof(T);
-	srcStride /= sizeof(T);
+	constexpr size_t pixelBytes = sizeof(T) * elements;
+	const size_t rowBytes = size_t(dstWidth) * pixelBytes;
+	const auto dstBegin = reinterpret_cast<std::uintptr_t>(dst);
+	const auto srcBegin = reinterpret_cast<std::uintptr_t>(src);
+	const size_t dstSpan = (dstHeight - 1) * dstStride + rowBytes;
+	const size_t srcSpan = (srcHeight - 1) * srcStride + size_t(srcWidth) * pixelBytes;
+	const bool overlaps = dstBegin < srcBegin ? srcBegin - dstBegin < dstSpan : dstBegin - srcBegin < srcSpan;
+	auto *dstBytes = reinterpret_cast<uint8_t *>(dst);
+	const auto *srcBytes = reinterpret_cast<const uint8_t *>(src);
 
-	for (uint32_t iy = 0; iy < dstHeight; iy++)
+	if (!overlaps && dstWidth == srcWidth)
 	{
-		const uint32_t srcY = std::min<uint32_t>(
-			srcHeight - 1,
-			static_cast<uint32_t>((uint64_t(iy) * srcHeight) / dstHeight));
-		T *dstRow = dst + size_t(iy) * dstStride;
-		const T *srcRow = src + size_t(srcY) * srcStride;
-		for (uint32_t ix = 0; ix < dstWidth; ix++)
+		for (uint32_t y = 0; y < dstHeight; ++y)
 		{
-			const uint32_t srcX = std::min<uint32_t>(
-				srcWidth - 1,
-				static_cast<uint32_t>((uint64_t(ix) * srcWidth) / dstWidth));
-			dstRow[size_t(ix) * elements + offset] = srcRow[size_t(srcX) * elements + offset];
+			const size_t srcY = uint64_t(y) * srcHeight / dstHeight;
+			std::memcpy(dstBytes + y * dstStride, srcBytes + srcY * srcStride, rowBytes);
+		}
+		return true;
+	}
+
+	uint32_t localIndices[512];
+	std::unique_ptr<uint32_t[]> storage;
+	uint32_t *indices = nullptr;
+	if (!overlaps && dstWidth <= 65536)
+	{
+		if (dstWidth > sizeof(localIndices) / sizeof(localIndices[0]))
+		{
+			storage.reset(new (std::nothrow) uint32_t[dstWidth]);
+			indices = storage.get();
+		}
+		else
+		{
+			indices = localIndices;
+		}
+	}
+	if (!indices)
+	{
+		for (size_t channel = 0; channel < elements; ++channel)
+		{
+			for (uint32_t y = 0; y < dstHeight; ++y)
+			{
+				const size_t srcY = uint64_t(y) * srcHeight / dstHeight;
+				T *dstRow = dst + y * (dstStride / sizeof(T));
+				const T *srcRow = src + srcY * (srcStride / sizeof(T));
+				for (uint32_t x = 0; x < dstWidth; ++x)
+				{
+					const size_t srcX = uint64_t(x) * srcWidth / dstWidth;
+					dstRow[size_t(x) * elements + channel] = srcRow[srcX * elements + channel];
+				}
+			}
+		}
+		return true;
+	}
+
+	for (uint32_t x = 0; x < dstWidth; ++x)
+	{
+		indices[x] = static_cast<uint32_t>(uint64_t(x) * srcWidth / dstWidth);
+	}
+	if constexpr (pixelBytes == 4 || pixelBytes == 8)
+	{
+		if (ScaleSimd::GatherRows(dstBytes, dstStride, srcBytes, srcStride, dstWidth, dstHeight, srcWidth, srcHeight, pixelBytes, indices))
+		{
+			return true;
 		}
 	}
 
+	for (uint32_t y = 0; y < dstHeight; ++y)
+	{
+		const size_t srcY = uint64_t(y) * srcHeight / dstHeight;
+		auto *dstRow = dstBytes + y * dstStride;
+		const auto *srcRow = srcBytes + srcY * srcStride;
+		for (uint32_t x = 0; x < dstWidth; ++x)
+		{
+			std::memcpy(dstRow + size_t(x) * pixelBytes, srcRow + size_t(indices[x]) * pixelBytes, pixelBytes);
+		}
+	}
 	return true;
 }
 
@@ -532,8 +593,7 @@ bool NearestInterpolate(Picture &dst, const Picture &src)
 				const uint16_t *pSrc = (const uint16_t *) src.GetData(i);
 				if (format.IsType(Format::NV) && i == 1)
 				{
-					if (!TNearestInterpolate<uint16_t, 0, 2>(pDst, dst.GetStride(i), pSrc, src.GetStride(i), dstPlaneWidths[i], dstPlaneHeights[i], srcPlaneWidths[i], srcPlaneHeights[i]) ||
-						!TNearestInterpolate<uint16_t, 1, 2>(pDst, dst.GetStride(i), pSrc, src.GetStride(i), dstPlaneWidths[i], dstPlaneHeights[i], srcPlaneWidths[i], srcPlaneHeights[i]))
+					if (!TNearestInterpolate<uint16_t, 2>(pDst, dst.GetStride(i), pSrc, src.GetStride(i), dstPlaneWidths[i], dstPlaneHeights[i], srcPlaneWidths[i], srcPlaneHeights[i]))
 					{
 						return false;
 					}
@@ -550,8 +610,7 @@ bool NearestInterpolate(Picture &dst, const Picture &src)
 			{
 				if (format.IsType(Format::NV) && i == 1)
 				{
-					if (!TNearestInterpolate<uint8_t, 0, 2>(dst.GetData(i), dst.GetStride(i), src.GetData(i), src.GetStride(i), dstPlaneWidths[i], dstPlaneHeights[i], srcPlaneWidths[i], srcPlaneHeights[i]) ||
-						!TNearestInterpolate<uint8_t, 1, 2>(dst.GetData(i), dst.GetStride(i), src.GetData(i), src.GetStride(i), dstPlaneWidths[i], dstPlaneHeights[i], srcPlaneWidths[i], srcPlaneHeights[i]))
+					if (!TNearestInterpolate<uint8_t, 2>(dst.GetData(i), dst.GetStride(i), src.GetData(i), src.GetStride(i), dstPlaneWidths[i], dstPlaneHeights[i], srcPlaneWidths[i], srcPlaneHeights[i]))
 					{
 						return false;
 					}
@@ -574,10 +633,7 @@ bool NearestInterpolate(Picture &dst, const Picture &src)
 		{
 			return true;
 		}
-		return TNearestInterpolate<uint8_t, 0, 4>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint8_t, 1, 4>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint8_t, 2, 4>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint8_t, 3, 4>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight());
+		return TNearestInterpolate<uint8_t, 4>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight());
 	}
 	else if (format == Format::RGBA16 || format == Format::R16G16B16A16_UINT)
 	{
@@ -589,10 +645,7 @@ bool NearestInterpolate(Picture &dst, const Picture &src)
 		{
 			return true;
 		}
-		return TNearestInterpolate<uint16_t, 0, 4>((uint16_t *)dst.GetData(0), dst.GetStride(0), (const uint16_t *)src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint16_t, 1, 4>((uint16_t *)dst.GetData(0), dst.GetStride(0), (const uint16_t *)src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint16_t, 2, 4>((uint16_t *)dst.GetData(0), dst.GetStride(0), (const uint16_t *)src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint16_t, 3, 4>((uint16_t *)dst.GetData(0), dst.GetStride(0), (const uint16_t *)src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight());
+		return TNearestInterpolate<uint16_t, 4>((uint16_t *)dst.GetData(0), dst.GetStride(0), (const uint16_t *)src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight());
 	}
 	else if (format == Format::R8G8B8_UNORM || format == Format::B8G8R8_UNORM)
 	{
@@ -604,9 +657,7 @@ bool NearestInterpolate(Picture &dst, const Picture &src)
 		{
 			return true;
 		}
-		return TNearestInterpolate<uint8_t, 0, 3>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint8_t, 1, 3>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight()) &&
-			TNearestInterpolate<uint8_t, 2, 3>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight());
+		return TNearestInterpolate<uint8_t, 3>(dst.GetData(0), dst.GetStride(0), src.GetData(0), src.GetStride(0), dst.GetWidth(), dst.GetHeight(), src.GetWidth(), src.GetHeight());
 	}
 
 	return false;
@@ -621,6 +672,9 @@ bool TScaleTo8Bits(uint8_t *dst, size_t dstStride, const uint16_t *src, size_t s
 	{
 		return false;
 	}
+
+	if (ScaleSimd::ReduceDepth(dst, dstStride, src, srcStride, size_t(width) * elements, height, shift))
+		return true;
 
 	const size_t sourceStride = srcStride / sizeof(uint16_t);
 	for (uint32_t y = 0; y < height; ++y)

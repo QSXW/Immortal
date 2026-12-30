@@ -39,6 +39,7 @@ extern "C" {
 }
 
 #include "Shared/Async.h"
+#include "Vision/Processing/ParallelScale.h"
 
 namespace Immortal
 {
@@ -2119,6 +2120,9 @@ CodecError Scaler::Scale(const uint8_t *const srcSlice[], const int srcStride[],
 		}
 		return CodecError::InvalidArguments;
 	}
+
+	if (srcSliceY == 0 && ParallelScale::TryFrame(handle, srcSlice, srcStride, srcSliceH, dst, dstStride))
+		return CodecError::Success;
 
 	const int ret = sws_scale(handle, srcSlice, srcStride, srcSliceY, srcSliceH, dst, dstStride);
 	if (ret <= 0)
