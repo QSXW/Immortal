@@ -1,6 +1,7 @@
 #include "Picture.h"
 #include "Memory/MemoryResource.h"
 #include "Graphics/Texture.h"
+#include <new>
 
 namespace Immortal
 {
@@ -17,8 +18,7 @@ static BaseProperty *AllocateSideData(PropertyType type)
 	    break;
 
     case PropertyType::ICCProfile:
-		size = sizeof(ICCProfileProperty);
-		break;
+        return new (std::nothrow) ICCProfileProperty{};
 
     case PropertyType::ContentLightLevel:
 		size = sizeof(ContentLightLevelProperty);
@@ -193,7 +193,10 @@ SharedPictureData::~SharedPictureData()
 {
     for (auto &prop : properties)
     {
-		free(prop);
+        if (prop->type == PropertyType::ICCProfile)
+            delete static_cast<ICCProfileProperty *>(prop);
+        else
+            free(prop);
     }
 	if (release)
 	{
